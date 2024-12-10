@@ -346,7 +346,7 @@ impl Client {
     }
 
     fn handle_flood_response(&mut self, res: FloodResponse) {
-        if res.flood_id == self.flood_id - 1 {
+        if res.flood_id + 1 == self.flood_id {
             res.path_trace
                 .iter()
                 .zip(res.path_trace.iter().skip(1))
@@ -374,6 +374,14 @@ fn main() {
 
     let (tx, rx) = unbounded::<Packet>();
     client.add_drone(1, tx);
+
+    client.flood_id += 1;
+    let flood_response = FloodResponse {
+        flood_id: 0,
+        path_trace: vec![(69, NodeType::Client), (0, NodeType::Drone), (33, NodeType::Drone), (34, NodeType::Drone), (35, NodeType::Drone)]
+    };
+
+    client.handle_flood_response(flood_response);
 
     client.run();
     // thread::spawn(move || client.run());
