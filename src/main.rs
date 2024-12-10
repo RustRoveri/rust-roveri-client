@@ -3,6 +3,7 @@ use log::info;
 use std::thread;
 // use rust_roveri::RustRoveri;
 //use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::mem::take;
 //use std::rc::Rc;
@@ -25,15 +26,15 @@ use wg_2024::packet::{
 type FloodId = u64;
 
 struct Topology {
-    graph: HashMap<NodeId, Vec<NodeId>>,
-    types: HashMap<NodeId, NodeType>,
+    graph: BTreeMap<NodeId, BTreeSet<NodeId>>,
+    types: BTreeMap<NodeId, NodeType>,
 }
 
 impl Topology {
     fn new() -> Self {
         Self {
-            graph: HashMap::new(),
-            types: HashMap::new(),
+            graph: BTreeMap::new(),
+            types: BTreeMap::new(),
         }
     }
 
@@ -44,15 +45,19 @@ impl Topology {
         self.types.insert(u_id, u_type);
         self.types.insert(v_id, v_type);
         match self.graph.get_mut(&u_id) {
-            Some(adjacents) => adjacents.push(v_id),
+            Some(adjacents) => {
+                adjacents.insert(v_id);
+            }
             None => {
-                self.graph.insert(u_id, vec![v_id]);
+                self.graph.insert(u_id, BTreeSet::from([v_id]));
             }
         }
         match self.graph.get_mut(&v_id) {
-            Some(adjacents) => adjacents.push(u_id),
+            Some(adjacents) => {
+                adjacents.insert(u_id);
+            }
             None => {
-                self.graph.insert(v_id, vec![u_id]);
+                self.graph.insert(v_id, BTreeSet::from([u_id]));
             }
         }
     }
@@ -61,20 +66,18 @@ impl Topology {
     fn remove_edge(&mut self, u_id: NodeId, v_id: NodeId) {
         match self.graph.get_mut(&u_id) {
             Some(adjacents) => {
-                let v_index = adjacents.iter().position(|id| *id == v_id).unwrap();
-                adjacents.remove(v_index);
+                adjacents.remove(&v_id);
             }
             None => {
-                self.graph.insert(u_id, vec![v_id]);
+                self.graph.insert(u_id, BTreeSet::from([v_id]));
             }
         }
-        match self.graph.get_mut(&u_id) {
+        match self.graph.get_mut(&v_id) {
             Some(adjacents) => {
-                let v_index = adjacents.iter().position(|id| *id == v_id).unwrap();
-                adjacents.remove(v_index);
+                adjacents.remove(&u_id);
             }
             None => {
-                self.graph.insert(u_id, vec![v_id]);
+                self.graph.insert(v_id, BTreeSet::from([u_id]));
             }
         }
     }
@@ -378,7 +381,14 @@ fn main() {
     client.flood_id += 1;
     let flood_response = FloodResponse {
         flood_id: 0,
-        path_trace: vec![(69, NodeType::Client), (0, NodeType::Drone), (33, NodeType::Drone), (34, NodeType::Drone), (35, NodeType::Drone)]
+        path_trace: vec![
+            (69, NodeType::Client),
+            (0, NodeType::Drone),
+            (33, NodeType::Drone),
+            (34, NodeType::Drone),
+            (35, NodeType::Drone),
+            (33, NodeType::Drone),
+        ],
     };
 
     client.handle_flood_response(flood_response);
