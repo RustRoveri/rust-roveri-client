@@ -124,35 +124,23 @@ impl Display for Topology {
 
 struct DronePair {
     drones: [Option<(NodeId, Sender<Packet>)>; 2],
+    index: u8,
 }
 
 impl DronePair {
     fn new() -> Self {
         DronePair {
+            index: 0,
             drones: [None, None],
         }
     }
 
     fn insert_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
-        match &self.drones {
-            [Some((n, _)), None] if *n == id => {
-                self.drones[0] = Some((id, sender));
-            }
-            [Some(_), Some((n, _))] if *n == id => {
-                self.drones[1] = Some((id, sender));
-            }
-            [None, None] => {
-                self.drones[0] = Some((id, sender));
-            }
-            [Some(_), None] => {
-                self.drones[1] = Some((id, sender));
-            }
-            [Some(_), Some(_)] => {
-                panic!("Cannot add more than 2 drones");
-            }
-            [None, Some(_)] => {
-                panic!("Unexpected state (the first slot is empty, but the second one is taken)");
-            }
+        if self.index < 2 {
+            self.drones[self.index as usize] = Some((id, sender));
+            self.index += 1;
+        } else {
+            panic!("Cannot add more than 2 drones");
         }
     }
 
@@ -188,16 +176,8 @@ impl DronePair {
 
     fn remove_drone(&mut self, id: NodeId) {
         match &self.drones {
-            [Some((n, _)), _] => {
-                if *n == id {
-                    self.drones[0] = take(&mut self.drones[1]);
-                }
-            }
-            [_, Some((n, _))] => {
-                if *n == id {
-                    self.drones[1] = None;
-                }
-            }
+            [Some((n, _)), _] if *n == id => self.drones[0] = take(&mut self.drones[1]),
+            [_, Some((n, _))] if *n == id => self.drones[1] = None,
             _ => {}
         }
     }
