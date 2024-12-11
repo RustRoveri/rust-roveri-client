@@ -1,18 +1,12 @@
 use crossbeam_channel::{select_biased, unbounded, Receiver, Sender};
 use log::info;
-use std::thread;
 // use rust_roveri::RustRoveri;
 //use std::cell::RefCell;
 use queues::IsQueue;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::collections::VecDeque;
-use std::mem::take;
 //use std::rc::Rc;
 //use wg_2024::drone::Drone;
 use queues::CircularBuffer;
-use rust_roveri::RustRoveri;
 use std::collections::BTreeSet;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
@@ -99,12 +93,12 @@ impl Client {
 
     fn handle_packet(&mut self, packet: Packet) {
         match packet.pack_type {
-            PacketType::MsgFragment(fragment) => {}
+            PacketType::MsgFragment(fragment) => drop(fragment),
             PacketType::FloodRequest(req) => {
                 self.handle_flood_request(req, packet.routing_header, packet.session_id)
             }
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
-            PacketType::Ack(ack) => {}
+            PacketType::Ack(ack) => self.handle_ack(ack, packet.session_id),
             PacketType::Nack(nack) => self.handle_nack(nack, packet.session_id),
         }
     }
@@ -113,7 +107,7 @@ impl Client {
         &mut self,
         req: FloodRequest,
         header: SourceRoutingHeader,
-        session_id: u64,
+        session_id: SessionId,
     ) {
         let Some(&(previous, _)) = req.path_trace.last() else {
             panic!("The flood request path trace is empty");
@@ -166,9 +160,7 @@ impl Client {
                 self.begin_flood_request(); // Client error, update topology
             }
             NackType::DestinationIsDrone => {
-                panic!(
-                    "Drone received DestinationIsDrone (malformed packet may have been created)"
-                );
+                info!("Drone received DestinationIsDrone (malformed packet may have been created)");
                 self.begin_flood_request(); // Client error, update topology
             }
             NackType::Dropped => {
@@ -250,7 +242,7 @@ impl Client {
         }
     }
 
-    fn begin_flood_response(&self, req: FloodRequest, session_id: u64) {
+    fn begin_flood_response(&self, req: FloodRequest, session_id: SessionId) {
         let flood_res = FloodResponse {
             flood_id: req.flood_id,
             path_trace: {
@@ -307,8 +299,7 @@ impl Client {
 #[cfg(test)]
 mod client_tests {
     use crate::Client;
-    use crossbeam_channel::{unbounded, Receiver, Sender};
-    use log::info;
+    use crossbeam_channel::unbounded;
     use rust_roveri::RustRoveri;
     use std::thread;
     use wg_2024::controller::DroneCommand;
@@ -316,20 +307,12 @@ mod client_tests {
     use wg_2024::drone::Drone;
     // use rust_roveri::RustRoveri;
     //use std::cell::RefCell;
-    use queues::IsQueue;
-    use std::collections::BTreeMap;
     use std::collections::HashMap;
-    use std::collections::HashSet;
-    use std::collections::VecDeque;
-    use std::mem::take;
     //use std::rc::Rc;
     //use wg_2024::drone::Drone;
-    use queues::CircularBuffer;
-    use std::collections::BTreeSet;
-    use wg_2024::network::{NodeId, SourceRoutingHeader};
-    use wg_2024::packet::{
-        Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
-    };
+    use std::time::Duration;
+    use wg_2024::network::NodeId;
+    use wg_2024::packet::{NodeType, Packet, PacketType};
 
     #[test]
     fn test_begin_flood_request_1() {
@@ -351,7 +334,7 @@ mod client_tests {
         let mut client = Client::new(CLIENT_ID, client_recv_rx);
 
         // Create drone 1 channels
-        let (controller_send_tx_1, controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
         let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
         let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
         let packet_send_1 = HashMap::new();
@@ -368,7 +351,7 @@ mod client_tests {
         let handle_1 = thread::spawn(move || drone_1.run());
 
         // Create drone 2 channels
-        let (controller_send_tx_2, controller_send_rx_2) = unbounded::<DroneEvent>();
+        let (controller_send_tx_2, _controller_send_rx_2) = unbounded::<DroneEvent>();
         let (controller_recv_tx_2, controller_recv_rx_2) = unbounded::<DroneCommand>();
         let (packet_recv_tx_2, packet_recv_rx_2) = unbounded::<Packet>();
         let packet_send_2 = HashMap::new();
@@ -385,7 +368,7 @@ mod client_tests {
         let handle_2 = thread::spawn(move || drone_2.run());
 
         // Create drone 3 channels
-        let (controller_send_tx_3, controller_send_rx_3) = unbounded::<DroneEvent>();
+        let (controller_send_tx_3, _controller_send_rx_3) = unbounded::<DroneEvent>();
         let (controller_recv_tx_3, controller_recv_rx_3) = unbounded::<DroneCommand>();
         let (packet_recv_tx_3, packet_recv_rx_3) = unbounded::<Packet>();
         let packet_send_3 = HashMap::new();
@@ -482,6 +465,16 @@ mod client_tests {
             Some([CLIENT_ID, DRONE_1_ID, DRONE_2_ID]) => {}
             _ => panic!("Could not create a path from client to drone 3"),
         }
+
+        // Crash the drones
+        thread::sleep(Duration::from_millis(100));
+        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
+        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
+        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
+
+        let _ = assert!(handle_1.join().is_ok(), "Drone 1 panicked");
+        let _ = assert!(handle_2.join().is_ok(), "Drone 2 panicked");
+        let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
     }
 
     //#[test]
@@ -493,10 +486,10 @@ fn main() {
     let (_client_recv_tx, client_recv_rx) = unbounded::<Packet>();
     let mut client = Client::new(69, client_recv_rx);
 
-    let (tx, rx) = unbounded::<Packet>();
+    let (tx, _rx) = unbounded::<Packet>();
     client.add_drone(0, tx);
 
-    let (tx, rx) = unbounded::<Packet>();
+    let (tx, _rx) = unbounded::<Packet>();
     client.add_drone(1, tx);
 
     client.flood_id += 1;

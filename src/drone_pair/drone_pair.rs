@@ -1,23 +1,11 @@
-use crossbeam_channel::{select_biased, unbounded, Receiver, Sender};
-use log::info;
-use std::thread;
+use crossbeam_channel::Sender;
 // use rust_roveri::RustRoveri;
 //use std::cell::RefCell;
-use queues::IsQueue;
-use std::collections::BTreeMap;
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::collections::VecDeque;
 use std::mem::take;
 //use std::rc::Rc;
 //use wg_2024::drone::Drone;
-use queues::CircularBuffer;
-use rust_roveri::RustRoveri;
-use std::collections::BTreeSet;
-use wg_2024::network::{NodeId, SourceRoutingHeader};
-use wg_2024::packet::{
-    Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
-};
+use wg_2024::network::NodeId;
+use wg_2024::packet::Packet;
 
 pub struct DronePair {
     drones: [Option<(NodeId, Sender<Packet>)>; 2],
@@ -50,10 +38,7 @@ impl DronePair {
     }
 
     pub fn contains_drone(&self, id: NodeId) -> bool {
-        match &self.drones {
-            [Some((n, _)), _] | [_, Some((n, _))] if *n == id => true,
-            _ => false,
-        }
+        matches!(&self.drones, [Some((n, _)), _] | [_, Some((n, _))] if *n == id)
     }
 
     pub fn get_other_drone(&self, id: NodeId) -> Option<&Sender<Packet>> {
@@ -80,7 +65,7 @@ impl DronePair {
     }
 
     pub fn send_to_first(&self, packet: Packet) -> Result<(), &str> {
-        if let Some((id, sender)) = &self.drones[0] {
+        if let Some((_, sender)) = &self.drones[0] {
             if sender.send(packet).is_err() {
                 Err("Channel to first neighbor is closed")
             } else {

@@ -1,23 +1,10 @@
-use crossbeam_channel::{select_biased, unbounded, Receiver, Sender};
-use log::info;
-use std::thread;
-// use rust_roveri::RustRoveri;
-//use std::cell::RefCell;
-use queues::IsQueue;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::VecDeque;
-use std::mem::take;
-//use std::rc::Rc;
-//use wg_2024::drone::Drone;
-use queues::CircularBuffer;
-use rust_roveri::RustRoveri;
-use std::collections::BTreeSet;
-use wg_2024::network::{NodeId, SourceRoutingHeader};
-use wg_2024::packet::{
-    Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
-};
+use wg_2024::network::NodeId;
+use wg_2024::packet::NodeType;
 
 type FloodId = u64;
 type SessionId = u64;
@@ -180,7 +167,7 @@ impl Display for Topology {
                 .collect::<Vec<_>>()
                 .join(", ");
             result.push_str(&adj);
-            result.push_str("\n");
+            result.push('\n');
         }
         write!(fmt, "{}", result)
     }
