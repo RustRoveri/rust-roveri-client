@@ -5,6 +5,8 @@ use std::thread;
 //use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::mem::take;
 //use std::rc::Rc;
 //use wg_2024::drone::Drone;
@@ -51,7 +53,7 @@ impl Topology {
             None => {
                 self.graph.insert(u_id, BTreeSet::from([v_id]));
             }
-        }
+        };
         match self.graph.get_mut(&v_id) {
             Some(adjacents) => {
                 adjacents.insert(u_id);
@@ -59,7 +61,7 @@ impl Topology {
             None => {
                 self.graph.insert(v_id, BTreeSet::from([u_id]));
             }
-        }
+        };
     }
 
     // O(n)
@@ -69,7 +71,7 @@ impl Topology {
                 adjacents.remove(&v_id);
             }
             None => {
-                self.graph.insert(u_id, BTreeSet::from([v_id]));
+                panic!("Trying to remove unexistent edge");
             }
         }
         match self.graph.get_mut(&v_id) {
@@ -77,7 +79,7 @@ impl Topology {
                 adjacents.remove(&u_id);
             }
             None => {
-                self.graph.insert(v_id, BTreeSet::from([u_id]));
+                panic!("Trying to remove unexistent edge");
             }
         }
     }
@@ -88,8 +90,70 @@ impl Topology {
         self.graph.clear();
     }
 
-    fn calculate_path(src: NodeId, dst: NodeId) -> Vec<NodeId> {
-        Vec::new()
+    fn bfs_without(
+        &self,
+        src: NodeId,
+        dst: NodeId,
+        poisoned: BTreeSet<NodeId>,
+    ) -> Option<Vec<NodeId>> {
+        let mut queue = VecDeque::<NodeId>::new();
+        let mut visited = HashSet::<NodeId>::new();
+        let mut parents = HashMap::<NodeId, NodeId>::new();
+        queue.push_back(src);
+        visited.insert(src);
+
+        while let Some(mut u) = queue.pop_front() {
+            if u == dst {
+                let mut hops = VecDeque::from([u]);
+                while let Some(parent) = parents.get(&u) {
+                    hops.push_front(*parent);
+                    u = *parent;
+                }
+                return Some(hops.into());
+            }
+
+            if let Some(adjacents) = self.graph.get(&u) {
+                for v in adjacents {
+                    if visited.insert(*v) && !poisoned.contains(v) {
+                        parents.insert(*v, u);
+                        queue.push_back(*v);
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
+    // O(n+m)
+    fn bfs(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
+        let mut queue = VecDeque::<NodeId>::new();
+        let mut visited = HashSet::<NodeId>::new();
+        let mut parents = HashMap::<NodeId, NodeId>::new();
+        queue.push_back(src);
+        visited.insert(src);
+
+        while let Some(mut u) = queue.pop_front() {
+            if u == dst {
+                let mut hops = VecDeque::from([u]);
+                while let Some(parent) = parents.get(&u) {
+                    hops.push_front(*parent);
+                    u = *parent;
+                }
+                return Some(hops.into());
+            }
+
+            if let Some(adjacents) = self.graph.get(&u) {
+                for v in adjacents {
+                    if visited.insert(*v) {
+                        parents.insert(*v, u);
+                        queue.push_back(*v);
+                    }
+                }
+            }
+        }
+
+        None
     }
 
     fn get_node_type(&self, id: &NodeId) -> String {
@@ -204,8 +268,11 @@ struct Client {
     packet_receiver: Receiver<Packet>,
     drones: DronePair,
     topology: Topology,
+    poisoned: BTreeSet<NodeId>,
     flood_ids: BTreeSet<(NodeId, FloodId)>,
     flood_id: FloodId,
+    //fragment_send: Buffer<Message>
+    //fragment_recv:
 }
 
 impl Client {
@@ -215,6 +282,7 @@ impl Client {
             packet_receiver,
             drones: DronePair::new(),
             topology: Topology::new(),
+            poisoned: BTreeSet::new(),
             flood_ids: BTreeSet::new(),
             flood_id: 0,
         }
@@ -247,10 +315,62 @@ impl Client {
     fn handle_packet(&mut self, packet: Packet) {
         match packet.pack_type {
             PacketType::MsgFragment(fragment) => {}
-            PacketType::FloodRequest(req) => {}
-            PacketType::FloodResponse(res) => {}
+            PacketType::FloodRequest(req) => {
+                self.handle_flood_request(req, packet.routing_header, packet.session_id)
+            }
+            PacketType::FloodResponse(res) => self.handle_flood_response(res),
             PacketType::Ack(_) => {}
             PacketType::Nack(_) => {}
+        }
+    }
+
+    fn handle_flood_request(
+        &mut self,
+        req: FloodRequest,
+        header: SourceRoutingHeader,
+        session_id: u64,
+    ) {
+        if let Some(&(previous, _)) = req.path_trace.last() {
+            if self.flood_ids.insert((previous, req.flood_id)) {
+                if let Some(other) = self.drones.get_other_drone(previous) {
+                    let flood_req = FloodRequest {
+                        flood_id: req.flood_id,
+                        initiator_id: req.initiator_id,
+                        path_trace: {
+                            let mut trace = req.path_trace;
+                            trace.push((self.id, NodeType::Client));
+                            trace
+                        },
+                    };
+                    let flood_req_packet = Packet {
+                        routing_header: header,
+                        session_id,
+                        pack_type: PacketType::FloodRequest(flood_req),
+                    };
+                    self.send_packet_to_sender(flood_req_packet, other);
+                } else {
+                    // Client is the last node of the path
+                    self.begin_flood_response(req, session_id);
+                }
+            } else {
+                // Flood id is already received
+                self.begin_flood_response(req, session_id);
+            }
+        } else {
+            panic!("The flood request path trace is empty");
+        }
+    }
+
+    fn handle_flood_response(&mut self, res: FloodResponse) {
+        if res.flood_id + 1 == self.flood_id {
+            res.path_trace
+                .iter()
+                .zip(res.path_trace.iter().skip(1))
+                .for_each(|(u, v)| {
+                    self.topology.insert_edge(*u, *v);
+                });
+        } else {
+            panic!("Ignoring old FloodResponse");
         }
     }
 
@@ -313,54 +433,6 @@ impl Client {
         }
     }
 
-    fn handle_flood_request(
-        &mut self,
-        req: FloodRequest,
-        header: SourceRoutingHeader,
-        session_id: u64,
-    ) {
-        if let Some(&(previous, _)) = req.path_trace.last() {
-            if self.flood_ids.insert((previous, req.flood_id)) {
-                if let Some(other) = self.drones.get_other_drone(previous) {
-                    let flood_req = FloodRequest {
-                        flood_id: req.flood_id,
-                        initiator_id: req.initiator_id,
-                        path_trace: {
-                            let mut trace = req.path_trace;
-                            trace.push((self.id, NodeType::Client));
-                            trace
-                        },
-                    };
-                    let flood_req_packet = Packet {
-                        routing_header: header,
-                        session_id,
-                        pack_type: PacketType::FloodRequest(flood_req),
-                    };
-                    self.send_packet_to_sender(flood_req_packet, other);
-                } else {
-                    self.begin_flood_response(req, session_id);
-                }
-            } else {
-                self.begin_flood_response(req, session_id);
-            }
-        } else {
-            panic!("The flood request path trace is empty");
-        }
-    }
-
-    fn handle_flood_response(&mut self, res: FloodResponse) {
-        if res.flood_id + 1 == self.flood_id {
-            res.path_trace
-                .iter()
-                .zip(res.path_trace.iter().skip(1))
-                .for_each(|(u, v)| {
-                    self.topology.insert_edge(*u, *v);
-                });
-        } else {
-            info!("Ignoring old FloodResponse");
-        }
-    }
-
     fn send_packet_to_sender(&self, packet: Packet, sender: &Sender<Packet>) {
         if sender.send(packet).is_err() {
             panic!("Failed to send packet");
@@ -387,12 +459,27 @@ fn main() {
             (33, NodeType::Drone),
             (34, NodeType::Drone),
             (35, NodeType::Drone),
-            (33, NodeType::Drone),
+            (36, NodeType::Server),
         ],
     };
-
+    client.handle_flood_response(flood_response);
+    let flood_response = FloodResponse {
+        flood_id: 0,
+        path_trace: vec![
+            (69, NodeType::Client),
+            (0, NodeType::Drone),
+            (33, NodeType::Drone),
+            (34, NodeType::Drone),
+            (70, NodeType::Drone),
+            (71, NodeType::Drone),
+            (36, NodeType::Server),
+        ],
+    };
     client.handle_flood_response(flood_response);
 
-    client.run();
-    // thread::spawn(move || client.run());
+    println!("{:?}", client.topology.bfs(69, 36));
+    println!("{:?}", client.topology.bfs_without(69, 36, BTreeSet::from([35])));
+
+    //client.run();
+    //thread::spawn(move || client.run());
 }
