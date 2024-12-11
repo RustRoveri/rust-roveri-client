@@ -25,11 +25,11 @@ struct FragmentAttempt {
     session_id: SessionId,
     fragment: Fragment,
 }
-type FragmentId = (SessionId, FragmentIndex);
 
 type FloodId = u64;
-type SessionId = u64;
 type SourceId = u64;
+type SessionId = u64;
+type FragmentId = (SessionId, FragmentIndex);
 type FragmentIndex = u64;
 
 struct Client {
@@ -39,14 +39,15 @@ struct Client {
     drones: DronePair,
     topology: Topology,
     poisoned: BTreeSet<NodeId>,
-    flood_ids: BTreeSet<(NodeId, FloodId)>,
+    drpcount: BTreeMap<NodeId, u64>,
     flood_id: FloodId,
-
+    flood_ids: BTreeSet<(NodeId, FloodId)>,
     fragments_pend: CircularBuffer<FragmentAttempt>,
     fragments_sent: BTreeMap<FragmentId, FragmentAttempt>,
 }
 
 const BUFFER_LEN: usize = 1024;
+const DROP_TRESHOLD: usize = 64;
 
 impl Client {
     fn new(id: NodeId, packet_receiver: Receiver<Packet>) -> Self {
@@ -56,8 +57,9 @@ impl Client {
             drones: DronePair::new(),
             topology: Topology::new(),
             poisoned: BTreeSet::new(),
-            flood_ids: BTreeSet::new(),
+            drpcount: BTreeMap::new(),
             flood_id: 0,
+            flood_ids: BTreeSet::new(),
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: BTreeMap::new(),
         }
@@ -99,7 +101,9 @@ impl Client {
             }
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
             PacketType::Ack(ack) => self.handle_ack(ack, packet.session_id),
-            PacketType::Nack(nack) => self.handle_nack(nack, packet.session_id),
+            PacketType::Nack(nack) => {
+                self.handle_nack(nack, packet.routing_header, packet.session_id)
+            }
         }
     }
 
@@ -153,24 +157,54 @@ impl Client {
         }
     }
 
-    fn handle_nack(&mut self, nack: Nack, session_id: SessionId) {
+    fn handle_nack(&mut self, nack: Nack, header: SourceRoutingHeader, session_id: SessionId) {
         match nack.nack_type {
             NackType::ErrorInRouting(_) => {
+                // Client's fault in the routing algorithm.
+                // We must update the knowledge of the topology.
+                // This also clears the dropcount and the poisoned.
                 info!("Drone received ErrorInRouting (malformed packet may have been created)");
-                self.begin_flood_request(); // Client error, update topology
+                self.begin_flood_request();
             }
+
             NackType::DestinationIsDrone => {
+                // Client's fault in the routing algorithm.
+                // We must update the knowledge of the topology.
+                // This also clears the dropcount and the poisoned.
                 info!("Drone received DestinationIsDrone (malformed packet may have been created)");
-                self.begin_flood_request(); // Client error, update topology
+                self.begin_flood_request();
             }
+
             NackType::Dropped => {
                 info!("Packet dropped because of packet drop rate");
+                // A drone dropped the packet due to the packet drop rate.
+                // This may indicate that the route has an overall high pdr.
+                // We first update the drop count for every node of the route.
+                // We then set as poisoned every drone that exceeds DROP_TRESHOLD.
+                for hop in header.hops {
+                    match self.drpcount.get_mut(&hop) {
+                        Some(count) => {
+                            *count += 1;
+                            if *count > DROP_TRESHOLD as u64 {
+                                self.poisoned.insert(hop);
+                            }
+                        }
+                        None => {
+                            self.drpcount.insert(hop, 1);
+                        }
+                    }
+                }
             }
+
             NackType::UnexpectedRecipient(id) => {
                 info!(
                     "Drone received UnexpectedRecipient (drone may have failed to forward packet)"
                 );
-                self.poisoned.insert(id); // Drone error, update poisoned
+                // A faulty drone forwared a packet to an unwanted neighbor.
+                // We therefore make it so the faulty drone doesn't forward
+                // the packet to the same unwanted neighbor (adding it to the
+                // poisoned set)
+                self.poisoned.insert(id);
             }
         }
 
@@ -239,6 +273,8 @@ impl Client {
         } else {
             self.flood_id += 1;
             self.topology.clear();
+            self.poisoned.clear();
+            self.drpcount.clear();
         }
     }
 
