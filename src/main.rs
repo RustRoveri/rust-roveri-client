@@ -32,6 +32,9 @@ type SessionId = u64;
 type FragmentId = (SessionId, FragmentIndex);
 type FragmentIndex = u64;
 
+const BUFFER_LEN: usize = 1024;
+const DROP_TRESHOLD: u8 = 64;
+
 struct Client {
     id: NodeId,
     // command_receiver: Receiver<ClientCommand>,
@@ -39,15 +42,12 @@ struct Client {
     drones: DronePair,
     topology: Topology,
     poisoned: BTreeSet<NodeId>,
-    drpcount: BTreeMap<NodeId, u64>,
+    drpcount: BTreeMap<NodeId, u8>,
     flood_id: FloodId,
     flood_ids: BTreeSet<(NodeId, FloodId)>,
     fragments_pend: CircularBuffer<FragmentAttempt>,
     fragments_sent: BTreeMap<FragmentId, FragmentAttempt>,
 }
-
-const BUFFER_LEN: usize = 1024;
-const DROP_TRESHOLD: usize = 64;
 
 impl Client {
     fn new(id: NodeId, packet_receiver: Receiver<Packet>) -> Self {
@@ -100,7 +100,7 @@ impl Client {
                 self.handle_flood_request(req, packet.routing_header, packet.session_id)
             }
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
-            PacketType::Ack(ack) => self.handle_ack(ack, packet.session_id),
+            PacketType::Ack(ack) => self.handle_ack(ack, packet.routing_header, packet.session_id),
             PacketType::Nack(nack) => {
                 self.handle_nack(nack, packet.routing_header, packet.session_id)
             }
@@ -160,7 +160,7 @@ impl Client {
     fn handle_nack(&mut self, nack: Nack, header: SourceRoutingHeader, session_id: SessionId) {
         match nack.nack_type {
             NackType::ErrorInRouting(_) => {
-                // Client's fault in the routing algorithm.
+                // Client's fault in the routing algorithm or topology changed.
                 // We must update the knowledge of the topology.
                 // This also clears the dropcount and the poisoned.
                 info!("Drone received ErrorInRouting (malformed packet may have been created)");
@@ -168,7 +168,7 @@ impl Client {
             }
 
             NackType::DestinationIsDrone => {
-                // Client's fault in the routing algorithm.
+                // Client's fault in the routing algorithm or topology changed.
                 // We must update the knowledge of the topology.
                 // This also clears the dropcount and the poisoned.
                 info!("Drone received DestinationIsDrone (malformed packet may have been created)");
@@ -185,7 +185,7 @@ impl Client {
                     match self.drpcount.get_mut(&hop) {
                         Some(count) => {
                             *count += 1;
-                            if *count > DROP_TRESHOLD as u64 {
+                            if *count > DROP_TRESHOLD {
                                 self.poisoned.insert(hop);
                             }
                         }
@@ -200,7 +200,7 @@ impl Client {
                 info!(
                     "Drone received UnexpectedRecipient (drone may have failed to forward packet)"
                 );
-                // A faulty drone forwared a packet to an unwanted neighbor.
+                // A faulty drone forwarded a packet to an unwanted neighbor.
                 // We therefore make it so the faulty drone doesn't forward
                 // the packet to the same unwanted neighbor (adding it to the
                 // poisoned set)
@@ -218,7 +218,23 @@ impl Client {
         let _ = self.fragments_pend.add(attempt);
     }
 
-    fn handle_ack(&mut self, ack: Ack, session_id: SessionId) {
+    fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
+        for hop in header.hops {
+            match self.drpcount.get_mut(&hop) {
+                Some(count) => {
+                    if *count > 0 {
+                        *count -= 1;
+                    }
+                    if *count == 0 {
+                        self.poisoned.remove(&hop);
+                    }
+                }
+                None => {
+                    self.drpcount.insert(hop, 0);
+                }
+            }
+        }
+
         let fragment_id = Self::get_fragment_id(ack, session_id);
         if self.fragments_sent.remove(&fragment_id).is_none() {
             panic!("Could not find acknowledged fragment");
