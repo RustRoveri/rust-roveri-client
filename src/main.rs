@@ -3,6 +3,7 @@ use log::info;
 use std::thread;
 // use rust_roveri::RustRoveri;
 //use std::cell::RefCell;
+use queues::IsQueue;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -10,22 +11,18 @@ use std::collections::VecDeque;
 use std::mem::take;
 //use std::rc::Rc;
 //use wg_2024::drone::Drone;
+use queues::CircularBuffer;
 use rust_roveri::RustRoveri;
 use std::collections::BTreeSet;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
-    // Ack,
-    FloodRequest,
-    FloodResponse,
-    //Fragment,
-    //Nack,
-    //NackType,
-    NodeType,
-    Packet,
-    PacketType,
+    Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
 
 type FloodId = u64;
+type SessionId = u64;
+type SourceId = u64;
+type FragmentIndex = u64;
 
 struct Topology {
     graph: BTreeMap<NodeId, BTreeSet<NodeId>>,
@@ -84,7 +81,7 @@ impl Topology {
         }
     }
 
-    // O(n)
+    // O(nlogn + m) = O(n^2)
     fn clear(&mut self) {
         self.types.clear();
         self.graph.clear();
@@ -125,7 +122,7 @@ impl Topology {
         None
     }
 
-    // O(n+m)
+    // O(n + m) = O(n^2)
     fn bfs(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         let mut queue = VecDeque::<NodeId>::new();
         let mut visited = HashSet::<NodeId>::new();
@@ -262,6 +259,13 @@ impl DronePair {
     }
 }
 
+#[derive(Clone)]
+struct FragmentAttempt {
+    dst: NodeId,
+    fragment: Fragment,
+}
+type FragmentId = (SessionId, FragmentIndex);
+
 struct Client {
     id: NodeId,
     // command_receiver: Receiver<ClientCommand>,
@@ -271,9 +275,12 @@ struct Client {
     poisoned: BTreeSet<NodeId>,
     flood_ids: BTreeSet<(NodeId, FloodId)>,
     flood_id: FloodId,
-    //fragment_send: Buffer<Message>
-    //fragment_recv:
+
+    fragments_pend: CircularBuffer<FragmentAttempt>,
+    fragments_sent: BTreeMap<FragmentId, FragmentAttempt>,
 }
+
+const BUFFER_LEN: usize = 1024;
 
 impl Client {
     fn new(id: NodeId, packet_receiver: Receiver<Packet>) -> Self {
@@ -285,6 +292,8 @@ impl Client {
             poisoned: BTreeSet::new(),
             flood_ids: BTreeSet::new(),
             flood_id: 0,
+            fragments_pend: CircularBuffer::new(BUFFER_LEN),
+            fragments_sent: BTreeMap::new(),
         }
     }
 
@@ -319,8 +328,8 @@ impl Client {
                 self.handle_flood_request(req, packet.routing_header, packet.session_id)
             }
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
-            PacketType::Ack(_) => {}
-            PacketType::Nack(_) => {}
+            PacketType::Ack(ack) => {}
+            PacketType::Nack(nack) => self.handle_nack(nack, packet.session_id),
         }
     }
 
@@ -371,6 +380,46 @@ impl Client {
                 });
         } else {
             panic!("Ignoring old FloodResponse");
+        }
+    }
+
+    fn handle_nack(&mut self, nack: Nack, session_id: SessionId) {
+        match nack.nack_type {
+            NackType::ErrorInRouting(_) => {
+                info!("Drone received ErrorInRouting (malformed packet may have been created)");
+                self.begin_flood_request(); // Client error, update topology
+            }
+            NackType::DestinationIsDrone => {
+                panic!(
+                    "Drone received DestinationIsDrone (malformed packet may have been created)"
+                );
+                self.begin_flood_request(); // Client error, update topology
+            }
+            NackType::Dropped => {
+                info!("Packet dropped because of packet drop rate");
+            }
+            NackType::UnexpectedRecipient(id) => {
+                info!(
+                    "Drone received UnexpectedRecipient (drone may have failed to forward packet)"
+                );
+                self.poisoned.insert(id); // Drone error, update poisoned
+            }
+        }
+
+        if let Some(attempt) = self
+            .fragments_sent
+            .remove(&(session_id, nack.fragment_index))
+        {
+            let _ = self.fragments_pend.add(attempt);
+        } else {
+            panic!("Could not find dropped fragment");
+        }
+    }
+
+    fn handle_ack(&mut self, ack: Ack, session_id: SessionId) {
+        let fragment_id = Self::get_fragment_id(ack, session_id);
+        if self.fragments_sent.remove(&fragment_id).is_none() {
+            panic!("Could not find acknowledged fragment");
         }
     }
 
@@ -427,7 +476,7 @@ impl Client {
         match flood_res_packet.routing_header.hops.get(1) {
             Some(next_id) => match self.drones.get_drone(*next_id) {
                 Some(next) => self.send_packet_to_sender(flood_res_packet, next),
-                None => panic!("Could send FloodResponse to next hop"),
+                None => panic!("Could send FloodResponse to previous drone"),
             },
             None => panic!("Could not build FloodResponse"),
         }
@@ -438,6 +487,196 @@ impl Client {
             panic!("Failed to send packet");
         }
     }
+
+    fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
+        (session_id, ack.fragment_index)
+    }
+}
+
+#[cfg(test)]
+mod client_tests {
+    use crate::Client;
+    use crossbeam_channel::{unbounded, Receiver, Sender};
+    use log::info;
+    use rust_roveri::RustRoveri;
+    use std::thread;
+    use wg_2024::controller::DroneCommand;
+    use wg_2024::controller::DroneEvent;
+    use wg_2024::drone::Drone;
+    // use rust_roveri::RustRoveri;
+    //use std::cell::RefCell;
+    use queues::IsQueue;
+    use std::collections::BTreeMap;
+    use std::collections::HashMap;
+    use std::collections::HashSet;
+    use std::collections::VecDeque;
+    use std::mem::take;
+    //use std::rc::Rc;
+    //use wg_2024::drone::Drone;
+    use queues::CircularBuffer;
+    use std::collections::BTreeSet;
+    use wg_2024::network::{NodeId, SourceRoutingHeader};
+    use wg_2024::packet::{
+        Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
+    };
+
+    #[test]
+    fn test_begin_flood_request_1() {
+        // Topology:
+        //             --- 2
+        //            /
+        // rx/tx --- 1
+        //            \
+        //             --- 3
+
+        // Set parameters
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const DRONE_2_ID: NodeId = 72;
+        const DRONE_3_ID: NodeId = 73;
+
+        // Create client 1 channels
+        let (client_recv_tx, client_recv_rx) = unbounded::<Packet>();
+        let mut client = Client::new(CLIENT_ID, client_recv_rx);
+
+        // Create drone 1 channels
+        let (controller_send_tx_1, controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+        let packet_send_1 = HashMap::new();
+
+        // Spawn drone 1
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            0.0,
+        );
+        let handle_1 = thread::spawn(move || drone_1.run());
+
+        // Create drone 2 channels
+        let (controller_send_tx_2, controller_send_rx_2) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_2, controller_recv_rx_2) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_2, packet_recv_rx_2) = unbounded::<Packet>();
+        let packet_send_2 = HashMap::new();
+
+        // Spawn drone 2
+        let mut drone_2 = RustRoveri::new(
+            DRONE_2_ID,
+            controller_send_tx_2,
+            controller_recv_rx_2,
+            packet_recv_rx_2,
+            packet_send_2,
+            0.0,
+        );
+        let handle_2 = thread::spawn(move || drone_2.run());
+
+        // Create drone 3 channels
+        let (controller_send_tx_3, controller_send_rx_3) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_3, controller_recv_rx_3) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_3, packet_recv_rx_3) = unbounded::<Packet>();
+        let packet_send_3 = HashMap::new();
+
+        // Spawn drone 3
+        let mut drone_3 = RustRoveri::new(
+            DRONE_3_ID,
+            controller_send_tx_3,
+            controller_recv_rx_3,
+            packet_recv_rx_3,
+            packet_send_3,
+            0.0,
+        );
+        let handle_3 = thread::spawn(move || drone_3.run());
+
+        // Add senders to simulate the network
+        // (client <- 1)
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(CLIENT_ID, client_recv_tx))
+            .expect("Cant add sender to drone 1 neighbors");
+
+        // (client -> 1)
+        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+
+        // (1 -> 2)
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(DRONE_2_ID, packet_recv_tx_2))
+            .expect("Cant add drone 2 to drone 1 neighbors");
+
+        // (2 -> 1)
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cant add drone 1 to drone 2 neighbors");
+
+        // (1 -> 3)
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(DRONE_3_ID, packet_recv_tx_3))
+            .expect("Cant add drone 3 to drone 1 neighbors");
+
+        // (3 -> 1)
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cant add drone 1 to drone 3 neighbors");
+
+        // Begin flood request
+        client.begin_flood_request();
+
+
+        // Assert
+        let packet_1 = client
+            .packet_receiver
+            .recv()
+            .expect("Client did not receive a packet");
+        let packet_2 = client
+            .packet_receiver
+            .recv()
+            .expect("Client did not receive a packet");
+
+        client.handle_packet(packet_1.clone()); // TODO: make event loop handle this
+        client.handle_packet(packet_2.clone()); // TODO: make event loop handle this
+
+        match (packet_1.pack_type, packet_2.pack_type) {
+            (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) => {
+                let vec_1 = [
+                    (CLIENT_ID, NodeType::Client),
+                    (DRONE_1_ID, NodeType::Drone),
+                    (DRONE_2_ID, NodeType::Drone),
+                ];
+                let vec_2 = [
+                    (CLIENT_ID, NodeType::Client),
+                    (DRONE_1_ID, NodeType::Drone),
+                    (DRONE_3_ID, NodeType::Drone),
+                ];
+
+                assert!(
+                    (res_1.path_trace == vec_1 && res_2.path_trace == vec_2)
+                        || (res_1.path_trace == vec_2 && res_2.path_trace == vec_1)
+                );
+            }
+            _ => {}
+        }
+
+        match client.topology.bfs(CLIENT_ID, DRONE_3_ID).as_deref() {
+            Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {},
+            _ => panic!("Could not create a path from client to drone 3"),
+        }
+
+        match client.topology.bfs(CLIENT_ID, DRONE_2_ID).as_deref() {
+            Some([CLIENT_ID, DRONE_1_ID, DRONE_2_ID]) => {},
+            _ => panic!("Could not create a path from client to drone 3"),
+        }
+    }
+
+    //#[test]
+    //fn test_poisoned_1() {
+    //}
 }
 
 fn main() {
@@ -478,7 +717,10 @@ fn main() {
     client.handle_flood_response(flood_response);
 
     println!("{:?}", client.topology.bfs(69, 36));
-    println!("{:?}", client.topology.bfs_without(69, 36, BTreeSet::from([35])));
+    println!(
+        "{:?}",
+        client.topology.bfs_without(69, 36, BTreeSet::from([35]))
+    );
 
     //client.run();
     //thread::spawn(move || client.run());
