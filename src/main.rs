@@ -91,7 +91,7 @@ impl Topology {
         &self,
         src: NodeId,
         dst: NodeId,
-        poisoned: BTreeSet<NodeId>,
+        poisoned: &BTreeSet<NodeId>,
     ) -> Option<Vec<NodeId>> {
         let mut queue = VecDeque::<NodeId>::new();
         let mut visited = HashSet::<NodeId>::new();
@@ -262,6 +262,7 @@ impl DronePair {
 #[derive(Clone)]
 struct FragmentAttempt {
     dst: NodeId,
+    session_id: SessionId,
     fragment: Fragment,
 }
 type FragmentId = (SessionId, FragmentIndex);
@@ -299,15 +300,19 @@ impl Client {
 
     fn run(&mut self) {
         println!("{}", self.topology);
-        //loop {
-        //    select_biased!(
-        //        recv(self.packet_receiver) -> packet => {
-        //            if let Ok(packet) = packet {
-        //                self.handle_packet(packet);
-        //            }
-        //        }
-        //    );
-        //}
+        loop {
+            select_biased!(
+                recv(self.packet_receiver) -> packet => {
+                    if let Ok(packet) = packet {
+                        self.handle_packet(packet);
+                    }
+                }
+            );
+
+            if let Ok(attempt) = self.fragments_pend.remove() {
+                self.handle_attempt(attempt);
+            }
+        }
     }
 
     fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
@@ -339,34 +344,34 @@ impl Client {
         header: SourceRoutingHeader,
         session_id: u64,
     ) {
-        if let Some(&(previous, _)) = req.path_trace.last() {
-            if self.flood_ids.insert((previous, req.flood_id)) {
-                if let Some(other) = self.drones.get_other_drone(previous) {
-                    let flood_req = FloodRequest {
-                        flood_id: req.flood_id,
-                        initiator_id: req.initiator_id,
-                        path_trace: {
-                            let mut trace = req.path_trace;
-                            trace.push((self.id, NodeType::Client));
-                            trace
-                        },
-                    };
-                    let flood_req_packet = Packet {
-                        routing_header: header,
-                        session_id,
-                        pack_type: PacketType::FloodRequest(flood_req),
-                    };
-                    self.send_packet_to_sender(flood_req_packet, other);
-                } else {
-                    // Client is the last node of the path
-                    self.begin_flood_response(req, session_id);
-                }
+        let Some(&(previous, _)) = req.path_trace.last() else {
+            panic!("The flood request path trace is empty");
+        };
+
+        if self.flood_ids.insert((previous, req.flood_id)) {
+            if let Some(other) = self.drones.get_other_drone(previous) {
+                let flood_req = FloodRequest {
+                    flood_id: req.flood_id,
+                    initiator_id: req.initiator_id,
+                    path_trace: {
+                        let mut trace = req.path_trace;
+                        trace.push((self.id, NodeType::Client));
+                        trace
+                    },
+                };
+                let flood_req_packet = Packet {
+                    routing_header: header,
+                    session_id,
+                    pack_type: PacketType::FloodRequest(flood_req),
+                };
+                self.send_packet_to_sender(flood_req_packet, other);
             } else {
-                // Flood id is already received
+                // Client is the last node of the path
                 self.begin_flood_response(req, session_id);
             }
         } else {
-            panic!("The flood request path trace is empty");
+            // Flood id is already received
+            self.begin_flood_response(req, session_id);
         }
     }
 
@@ -406,20 +411,45 @@ impl Client {
             }
         }
 
-        if let Some(attempt) = self
+        let Some(attempt) = self
             .fragments_sent
             .remove(&(session_id, nack.fragment_index))
-        {
-            let _ = self.fragments_pend.add(attempt);
-        } else {
+        else {
             panic!("Could not find dropped fragment");
-        }
+        };
+
+        let _ = self.fragments_pend.add(attempt);
     }
 
     fn handle_ack(&mut self, ack: Ack, session_id: SessionId) {
         let fragment_id = Self::get_fragment_id(ack, session_id);
         if self.fragments_sent.remove(&fragment_id).is_none() {
             panic!("Could not find acknowledged fragment");
+        }
+    }
+
+    #[inline]
+    fn handle_attempt(&mut self, attempt: FragmentAttempt) {
+        if let Some(hops) = self
+            .topology
+            .bfs_without(self.id, attempt.dst, &self.poisoned)
+        {
+            let routing_header = SourceRoutingHeader { hop_index: 1, hops };
+
+            let pack_type = PacketType::MsgFragment(attempt.fragment);
+            let packet = Packet {
+                routing_header,
+                pack_type,
+                session_id: attempt.session_id,
+            };
+
+            let Some(&next_id) = packet.routing_header.hops.get(1) else {
+                panic!("Destination is client")
+            };
+
+            self.send_packet_to_drone(packet, next_id);
+        } else {
+            let _ = self.fragments_pend.add(attempt);
         }
     }
 
@@ -479,6 +509,16 @@ impl Client {
                 None => panic!("Could send FloodResponse to previous drone"),
             },
             None => panic!("Could not build FloodResponse"),
+        }
+    }
+
+    fn send_packet_to_drone(&self, packet: Packet, id: NodeId) {
+        let Some(sender) = self.drones.get_drone(id) else {
+            panic!("Could not find neighbor with id {}", id);
+        };
+
+        if sender.send(packet).is_err() {
+            panic!("Neighbor {} is disconnected", id);
         }
     }
 
@@ -628,7 +668,6 @@ mod client_tests {
         // Begin flood request
         client.begin_flood_request();
 
-
         // Assert
         let packet_1 = client
             .packet_receiver
@@ -664,12 +703,12 @@ mod client_tests {
         }
 
         match client.topology.bfs(CLIENT_ID, DRONE_3_ID).as_deref() {
-            Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {},
+            Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {}
             _ => panic!("Could not create a path from client to drone 3"),
         }
 
         match client.topology.bfs(CLIENT_ID, DRONE_2_ID).as_deref() {
-            Some([CLIENT_ID, DRONE_1_ID, DRONE_2_ID]) => {},
+            Some([CLIENT_ID, DRONE_1_ID, DRONE_2_ID]) => {}
             _ => panic!("Could not create a path from client to drone 3"),
         }
     }
@@ -719,7 +758,7 @@ fn main() {
     println!("{:?}", client.topology.bfs(69, 36));
     println!(
         "{:?}",
-        client.topology.bfs_without(69, 36, BTreeSet::from([35]))
+        client.topology.bfs_without(69, 36, &BTreeSet::from([35]))
     );
 
     //client.run();
