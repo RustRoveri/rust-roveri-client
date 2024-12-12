@@ -1,12 +1,8 @@
 use crossbeam_channel::{select_biased, unbounded, Receiver, Sender};
 use log::info;
-// use rust_roveri::RustRoveri;
-//use std::cell::RefCell;
+use queues::CircularBuffer;
 use queues::IsQueue;
 use std::collections::BTreeMap;
-//use std::rc::Rc;
-//use wg_2024::drone::Drone;
-use queues::CircularBuffer;
 use std::collections::BTreeSet;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
@@ -96,54 +92,13 @@ impl Client {
     fn handle_packet(&mut self, packet: Packet) {
         match packet.pack_type {
             PacketType::MsgFragment(fragment) => drop(fragment),
-            PacketType::FloodRequest(req) => {
-                self.handle_flood_request(req, packet.routing_header, packet.session_id)
-            }
+            PacketType::FloodRequest(req) => self.begin_flood_response(req, packet.session_id),
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
             PacketType::Ack(ack) => self.handle_ack(ack, packet.routing_header, packet.session_id),
             PacketType::Nack(nack) => {
                 self.handle_nack(nack, packet.routing_header, packet.session_id)
             }
         }
-    }
-
-    fn handle_flood_request(
-        &mut self,
-        req: FloodRequest,
-        header: SourceRoutingHeader,
-        session_id: SessionId,
-    ) {
-        let Some(&(previous, _)) = req.path_trace.last() else {
-            panic!("The flood request path trace is empty");
-        };
-
-        self.begin_flood_response(req, session_id);
-
-        //if self.flood_ids.insert((previous, req.flood_id)) {
-        //    if let Some(other) = self.drones.get_other_drone(previous) {
-        //        let flood_req = FloodRequest {
-        //            flood_id: req.flood_id,
-        //            initiator_id: req.initiator_id,
-        //            path_trace: {
-        //                let mut trace = req.path_trace;
-        //                trace.push((self.id, NodeType::Client));
-        //                trace
-        //            },
-        //        };
-        //        let flood_req_packet = Packet {
-        //            routing_header: header,
-        //            session_id,
-        //            pack_type: PacketType::FloodRequest(flood_req),
-        //        };
-        //        self.send_packet_to_sender(flood_req_packet, other);
-        //    } else {
-        //        // Client is the last node of the path
-        //        self.begin_flood_response(req, session_id);
-        //    }
-        //} else {
-        //    // Flood id is already received
-        //    self.begin_flood_response(req, session_id);
-        //}
     }
 
     fn handle_flood_response(&mut self, res: FloodResponse) {
@@ -290,7 +245,7 @@ impl Client {
             pack_type: PacketType::FloodRequest(flood_req),
         };
 
-        if let Err(msg) = self.drones.send_to_first(flood_req_packet) {
+        if let Err(msg) = self.drones.send_to_drones(flood_req_packet) {
             panic!("{}", msg);
         } else {
             self.flood_id += 1;
@@ -375,11 +330,11 @@ mod client_tests {
     #[test]
     fn test_begin_flood_request_1() {
         // Topology:
-        //             --- 2
-        //            /
-        // rx/tx --- 1
-        //            \
-        //             --- 3
+        //              --- 2
+        //             /
+        // client --- 1
+        //             \
+        //              --- 3
 
         // Set parameters
         const CLIENT_ID: NodeId = 70;
@@ -387,7 +342,7 @@ mod client_tests {
         const DRONE_2_ID: NodeId = 72;
         const DRONE_3_ID: NodeId = 73;
 
-        // Create client 1 channels
+        // Create client channels
         let (client_recv_tx, client_recv_rx) = unbounded::<Packet>();
         let mut client = Client::new(CLIENT_ID, client_recv_rx);
 
@@ -490,8 +445,8 @@ mod client_tests {
             .recv()
             .expect("Client did not receive a packet");
 
-        client.handle_packet(packet_1.clone()); // TODO: make event loop handle this
-        client.handle_packet(packet_2.clone()); // TODO: make event loop handle this
+        client.handle_packet(packet_1.clone());
+        client.handle_packet(packet_2.clone());
 
         match (packet_1.pack_type, packet_2.pack_type) {
             (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) => {
@@ -522,6 +477,199 @@ mod client_tests {
         match client.topology.bfs(CLIENT_ID, DRONE_3_ID).as_deref() {
             Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {}
             _ => panic!("Could not create a path from client to drone 3"),
+        }
+
+        // Crash the drones
+        thread::sleep(Duration::from_millis(100));
+        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
+        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
+        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
+
+        let _ = assert!(handle_1.join().is_ok(), "Drone 1 panicked");
+        let _ = assert!(handle_2.join().is_ok(), "Drone 2 panicked");
+        let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
+    }
+
+    #[test]
+    fn test_begin_flood_request_2() {
+        // Topology:
+        //        ------ 1 ------
+        //       /               \
+        // client                 server
+        //       \               /
+        //        --- 2 --- 3 ---
+
+        // Set parameters
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const DRONE_2_ID: NodeId = 72;
+        const DRONE_3_ID: NodeId = 73;
+        const SERVER_ID: NodeId = 74;
+
+        // Create client channels
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let mut client = Client::new(CLIENT_ID, packet_recv_rx_client);
+
+        // Create server channels (for now a server is just a client)
+        let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+        let mut server = Client::new(SERVER_ID, packet_recv_rx_server);
+
+        // Create drone 1 channels
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+        let packet_send_1 = HashMap::new();
+
+        // Spawn drone 1
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            0.0,
+        );
+        let handle_1 = thread::spawn(move || drone_1.run());
+
+        // Create drone 2 channels
+        let (controller_send_tx_2, _controller_send_rx_2) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_2, controller_recv_rx_2) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_2, packet_recv_rx_2) = unbounded::<Packet>();
+        let packet_send_2 = HashMap::new();
+
+        // Spawn drone 2
+        let mut drone_2 = RustRoveri::new(
+            DRONE_2_ID,
+            controller_send_tx_2,
+            controller_recv_rx_2,
+            packet_recv_rx_2,
+            packet_send_2,
+            0.0,
+        );
+        let handle_2 = thread::spawn(move || drone_2.run());
+
+        // Create drone 3 channels
+        let (controller_send_tx_3, _controller_send_rx_3) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_3, controller_recv_rx_3) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_3, packet_recv_rx_3) = unbounded::<Packet>();
+        let packet_send_3 = HashMap::new();
+
+        // Spawn drone 3
+        let mut drone_3 = RustRoveri::new(
+            DRONE_3_ID,
+            controller_send_tx_3,
+            controller_recv_rx_3,
+            packet_recv_rx_3,
+            packet_send_3,
+            0.0,
+        );
+        let handle_3 = thread::spawn(move || drone_3.run());
+
+        // Add senders to simulate the network
+        // (client -> 1)
+        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+
+        // (client -> 2)
+        client.add_drone(DRONE_2_ID, packet_recv_tx_2.clone());
+
+        // (client <- 1)
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+            ))
+            .expect("Cant add sender to drone 1 neighbors");
+
+        // (client <- 2)
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(CLIENT_ID, packet_recv_tx_client))
+            .expect("Cant add sender to drone 2 neighbors");
+
+        // (2 -> 3)
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cant add drone 3 to drone 2 neighbors");
+
+        // (2 <- 3)
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(DRONE_2_ID, packet_recv_tx_2))
+            .expect("Cant add drone 2 to drone 3 neighbors");
+
+        // (1 -> server)
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cant add drone 2 to drone 1 neighbors");
+
+        // (1 <- server)
+        server.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+
+        // (3 -> server)
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(SERVER_ID, packet_recv_tx_server))
+            .expect("Cant add drone 2 to drone 3 neighbors");
+
+        // (3 <- server)
+        server.add_drone(DRONE_3_ID, packet_recv_tx_3.clone());
+
+        // Begin flood request
+        client.begin_flood_request();
+
+        // Assert
+        let packet_1 = server
+            .packet_receiver
+            .recv()
+            .expect("Server did not receive a packet");
+        let packet_2 = server
+            .packet_receiver
+            .recv()
+            .expect("Server did not receive a packet");
+
+        server.handle_packet(packet_1);
+        server.handle_packet(packet_2);
+
+        let packet_1 = client
+            .packet_receiver
+            .recv()
+            .expect("Client did not receive a packet");
+        let packet_2 = client
+            .packet_receiver
+            .recv()
+            .expect("Client did not receive a packet");
+
+        client.handle_packet(packet_1.clone());
+        client.handle_packet(packet_2.clone());
+
+        match (packet_1.pack_type, packet_2.pack_type) {
+            (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) => {
+                let vec_1 = [
+                    (CLIENT_ID, NodeType::Client),
+                    (DRONE_1_ID, NodeType::Drone),
+                    (SERVER_ID, NodeType::Client),
+                ];
+                let vec_2 = [
+                    (CLIENT_ID, NodeType::Client),
+                    (DRONE_2_ID, NodeType::Drone),
+                    (DRONE_3_ID, NodeType::Drone),
+                    (SERVER_ID, NodeType::Client),
+                ];
+
+                assert!(
+                    (res_1.path_trace == vec_1 && res_2.path_trace == vec_2)
+                        || (res_1.path_trace == vec_2 && res_2.path_trace == vec_1)
+                );
+            }
+            _ => {}
+        }
+
+        match client.topology.bfs(CLIENT_ID, SERVER_ID).as_deref() {
+            Some([CLIENT_ID, DRONE_1_ID, SERVER_ID]) => {}
+            _ => panic!("Could not create a path from client to server"),
         }
 
         // Crash the drones

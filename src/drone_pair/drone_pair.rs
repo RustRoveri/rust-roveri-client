@@ -64,15 +64,22 @@ impl DronePair {
         }
     }
 
-    pub fn send_to_first(&self, packet: Packet) -> Result<(), &str> {
-        if let Some((_, sender)) = &self.drones[0] {
-            if sender.send(packet).is_err() {
-                Err("Channel to first neighbor is closed")
-            } else {
+    pub fn send_to_drones(&self, packet: Packet) -> Result<(), &str> {
+        match &self.drones {
+            [Some((_, sender_1)), Some((_, sender_2))] => {
+                let _ = sender_1.send(packet.clone());
+                let _ = sender_2.send(packet);
+                Ok(())
+            },
+            [Some((_, sender)), None] => {
+                let _ = sender.send(packet);
                 Ok(())
             }
-        } else {
-            Err("Client has no first neighbor")
+            [None, Some((_, sender))] => {
+                let _ = sender.send(packet);
+                Ok(())
+            }
+            [None, None] => Err("Client does not have neighbors")
         }
     }
 }
