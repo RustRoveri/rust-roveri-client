@@ -88,12 +88,12 @@ impl Topology {
 
         while let Some(mut u) = queue.pop_front() {
             if u == dst {
-                let mut hops = VecDeque::from([u]);
+                let mut hops = Vec::from([u]);
                 while let Some(parent) = parents.get(&u) {
-                    hops.push_front(*parent);
+                    hops.push(*parent);
                     u = *parent;
                 }
-                return Some(hops.into());
+                return Some(hops.into_iter().rev().collect());
             }
 
             if let Some(adjacents) = self.graph.get(&u) {
@@ -119,12 +119,12 @@ impl Topology {
 
         while let Some(mut u) = queue.pop_front() {
             if u == dst {
-                let mut hops = VecDeque::from([u]);
+                let mut hops = Vec::from([u]);
                 while let Some(parent) = parents.get(&u) {
-                    hops.push_front(*parent);
+                    hops.push(*parent);
                     u = *parent;
                 }
-                return Some(hops.into());
+                return Some(hops.into_iter().rev().collect());
             }
 
             if let Some(adjacents) = self.graph.get(&u) {

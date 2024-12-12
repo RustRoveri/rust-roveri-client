@@ -9,11 +9,8 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
 
-mod topology;
-use topology::topology::Topology;
-
-mod drone_pair;
-use drone_pair::drone_pair::DronePair;
+use crate::topology::Topology;
+use crate::drone_pair::DronePair;
 
 #[derive(Clone)]
 struct FragmentAttempt {
@@ -31,7 +28,7 @@ type FragmentIndex = u64;
 const BUFFER_LEN: usize = 1024;
 const DROP_TRESHOLD: u8 = 64;
 
-struct Client {
+pub struct Client {
     id: NodeId,
     // command_receiver: Receiver<ClientCommand>,
     packet_receiver: Receiver<Packet>,
@@ -46,7 +43,7 @@ struct Client {
 }
 
 impl Client {
-    fn new(id: NodeId, packet_receiver: Receiver<Packet>) -> Self {
+    pub fn new(id: NodeId, packet_receiver: Receiver<Packet>) -> Self {
         Self {
             id,
             packet_receiver,
@@ -61,7 +58,7 @@ impl Client {
         }
     }
 
-    fn run(&mut self) {
+    pub fn run(&mut self) {
         println!("{}", self.topology);
         loop {
             select_biased!(
@@ -78,13 +75,13 @@ impl Client {
         }
     }
 
-    fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
+    pub fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
         self.drones.insert_drone(id, sender);
         self.topology
             .insert_edge((self.id, NodeType::Client), (id, NodeType::Drone));
     }
 
-    fn remove_drone(&mut self, id: NodeId) {
+    pub fn remove_drone(&mut self, id: NodeId) {
         self.drones.remove_drone(id);
         self.topology.remove_edge(self.id, id);
     }
@@ -310,8 +307,8 @@ impl Client {
 }
 
 #[cfg(test)]
-mod client_tests {
-    use crate::Client;
+mod tests {
+    use crate::client::Client;
     use crossbeam_channel::unbounded;
     use rust_roveri::RustRoveri;
     use std::thread;
