@@ -117,31 +117,33 @@ impl Client {
             panic!("The flood request path trace is empty");
         };
 
-        if self.flood_ids.insert((previous, req.flood_id)) {
-            if let Some(other) = self.drones.get_other_drone(previous) {
-                let flood_req = FloodRequest {
-                    flood_id: req.flood_id,
-                    initiator_id: req.initiator_id,
-                    path_trace: {
-                        let mut trace = req.path_trace;
-                        trace.push((self.id, NodeType::Client));
-                        trace
-                    },
-                };
-                let flood_req_packet = Packet {
-                    routing_header: header,
-                    session_id,
-                    pack_type: PacketType::FloodRequest(flood_req),
-                };
-                self.send_packet_to_sender(flood_req_packet, other);
-            } else {
-                // Client is the last node of the path
-                self.begin_flood_response(req, session_id);
-            }
-        } else {
-            // Flood id is already received
-            self.begin_flood_response(req, session_id);
-        }
+        self.begin_flood_response(req, session_id);
+
+        //if self.flood_ids.insert((previous, req.flood_id)) {
+        //    if let Some(other) = self.drones.get_other_drone(previous) {
+        //        let flood_req = FloodRequest {
+        //            flood_id: req.flood_id,
+        //            initiator_id: req.initiator_id,
+        //            path_trace: {
+        //                let mut trace = req.path_trace;
+        //                trace.push((self.id, NodeType::Client));
+        //                trace
+        //            },
+        //        };
+        //        let flood_req_packet = Packet {
+        //            routing_header: header,
+        //            session_id,
+        //            pack_type: PacketType::FloodRequest(flood_req),
+        //        };
+        //        self.send_packet_to_sender(flood_req_packet, other);
+        //    } else {
+        //        // Client is the last node of the path
+        //        self.begin_flood_response(req, session_id);
+        //    }
+        //} else {
+        //    // Flood id is already received
+        //    self.begin_flood_response(req, session_id);
+        //}
     }
 
     fn handle_flood_response(&mut self, res: FloodResponse) {
@@ -303,7 +305,7 @@ impl Client {
             flood_id: req.flood_id,
             path_trace: {
                 let mut trace = req.path_trace;
-                trace.push((self.id, NodeType::Drone));
+                trace.push((self.id, NodeType::Client));
                 trace
             },
         };
