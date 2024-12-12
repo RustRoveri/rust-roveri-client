@@ -181,8 +181,11 @@ impl Client {
                 // This may indicate that the route has an overall high pdr.
                 // We first update the drop count for every node of the route.
                 // We then set as poisoned every drone that exceeds DROP_TRESHOLD.
-                for hop in header.hops {
-                    match self.drpcount.get_mut(&hop) {
+                header
+                    .hops
+                    .into_iter()
+                    .filter(|hop| *hop != self.id)
+                    .for_each(|hop| match self.drpcount.get_mut(&hop) {
                         Some(count) => {
                             *count += 1;
                             if *count > DROP_TRESHOLD {
@@ -192,8 +195,7 @@ impl Client {
                         None => {
                             self.drpcount.insert(hop, 1);
                         }
-                    }
-                }
+                    });
             }
 
             NackType::UnexpectedRecipient(id) => {
@@ -202,8 +204,8 @@ impl Client {
                 );
                 // A faulty drone forwarded a packet to an unwanted neighbor.
                 // We therefore make it so the faulty drone doesn't forward
-                // the packet to the same unwanted neighbor (adding it to the
-                // poisoned set)
+                // the packet to the same unwanted neighbor (adding the unwanted
+                // neighbor to the poisoned set)
                 self.poisoned.insert(id);
             }
         }
@@ -219,8 +221,11 @@ impl Client {
     }
 
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
-        for hop in header.hops {
-            match self.drpcount.get_mut(&hop) {
+        header
+            .hops
+            .into_iter()
+            .filter(|hop| *hop != self.id)
+            .for_each(|hop| match self.drpcount.get_mut(&hop) {
                 Some(count) => {
                     if *count > 0 {
                         *count -= 1;
@@ -232,8 +237,7 @@ impl Client {
                 None => {
                     self.drpcount.insert(hop, 0);
                 }
-            }
-        }
+            });
 
         let fragment_id = Self::get_fragment_id(ack, session_id);
         if self.fragments_sent.remove(&fragment_id).is_none() {
@@ -508,13 +512,13 @@ mod client_tests {
             _ => {}
         }
 
-        match client.topology.bfs(CLIENT_ID, DRONE_3_ID).as_deref() {
-            Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {}
-            _ => panic!("Could not create a path from client to drone 3"),
-        }
-
         match client.topology.bfs(CLIENT_ID, DRONE_2_ID).as_deref() {
             Some([CLIENT_ID, DRONE_1_ID, DRONE_2_ID]) => {}
+            _ => panic!("Could not create a path from client to drone 2"),
+        }
+
+        match client.topology.bfs(CLIENT_ID, DRONE_3_ID).as_deref() {
+            Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {}
             _ => panic!("Could not create a path from client to drone 3"),
         }
 
