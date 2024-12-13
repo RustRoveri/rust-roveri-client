@@ -1,9 +1,5 @@
 use crossbeam_channel::Sender;
-// use rust_roveri::RustRoveri;
-//use std::cell::RefCell;
 use std::mem::take;
-//use std::rc::Rc;
-//use wg_2024::drone::Drone;
 use wg_2024::network::NodeId;
 use wg_2024::packet::Packet;
 
@@ -70,16 +66,13 @@ impl DronePair {
                 let _ = sender_1.send(packet.clone());
                 let _ = sender_2.send(packet);
                 Ok(())
-            },
+            }
             [Some((_, sender)), None] => {
                 let _ = sender.send(packet);
                 Ok(())
             }
-            [None, Some((_, sender))] => {
-                let _ = sender.send(packet);
-                Ok(())
-            }
-            [None, None] => Err("Client does not have neighbors")
+            [None, Some(_)] => panic!("DronePair is in an unexpected state"),
+            [None, None] => Err("Client does not have neighbors"),
         }
     }
 }

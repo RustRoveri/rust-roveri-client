@@ -199,7 +199,6 @@ impl Client {
         }
     }
 
-    #[inline]
     fn handle_attempt(&mut self, attempt: FragmentAttempt) {
         if let Some(hops) = self
             .topology
@@ -315,11 +314,7 @@ mod tests {
     use wg_2024::controller::DroneCommand;
     use wg_2024::controller::DroneEvent;
     use wg_2024::drone::Drone;
-    // use rust_roveri::RustRoveri;
-    //use std::cell::RefCell;
     use std::collections::HashMap;
-    //use std::rc::Rc;
-    //use wg_2024::drone::Drone;
     use std::time::Duration;
     use wg_2024::network::NodeId;
     use wg_2024::packet::{NodeType, Packet, PacketType};
@@ -679,10 +674,6 @@ mod tests {
         let _ = assert!(handle_2.join().is_ok(), "Drone 2 panicked");
         let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
     }
-
-    //#[test]
-    //fn test_poisoned_1() {
-    //}
 }
 
 fn main() {
