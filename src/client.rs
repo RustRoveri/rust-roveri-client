@@ -117,7 +117,7 @@ impl Client {
                 // Client's fault in the routing algorithm or topology changed.
                 // We must update the knowledge of the topology.
                 // This also clears the dropcount and the poisoned.
-                info!("Drone received ErrorInRouting (malformed packet may have been created)");
+                info!("Client received ErrorInRouting (malformed packet may have been created)");
                 self.begin_flood_request();
             }
 
@@ -125,7 +125,7 @@ impl Client {
                 // Client's fault in the routing algorithm or topology changed.
                 // We must update the knowledge of the topology.
                 // This also clears the dropcount and the poisoned.
-                info!("Drone received DestinationIsDrone (malformed packet may have been created)");
+                info!("Client received DestinationIsDrone (malformed packet may have been created)");
                 self.begin_flood_request();
             }
 
@@ -154,7 +154,7 @@ impl Client {
 
             NackType::UnexpectedRecipient(id) => {
                 info!(
-                    "Drone received UnexpectedRecipient (drone may have failed to forward packet)"
+                    "Client received UnexpectedRecipient (drone may have failed to forward packet)"
                 );
                 // A faulty drone forwarded a packet to an unwanted neighbor.
                 // We therefore make it so the faulty drone doesn't forward
