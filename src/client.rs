@@ -4,14 +4,17 @@ use queues::CircularBuffer;
 use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::{FloodId, FragmentId, SessionId};
+use std::collections::hash_map::Entry;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
 
 use crate::drone_pair::DronePair;
+use crate::fragment_pool::FragmentPool;
 use crate::topology::Topology;
 
 #[derive(Clone)]
@@ -26,15 +29,24 @@ const DROP_TRESHOLD: u8 = 64;
 
 pub struct Client {
     id: NodeId,
+
+    // Interfaces
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
     drones: DronePair,
+
+    // Flooding
+    flood_id: FloodId,
+
+    // Routing
     topology: Topology,
     poisoned: BTreeSet<NodeId>,
     drpcount: BTreeMap<NodeId, u8>,
-    flood_id: FloodId,
+
+    // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
     fragments_sent: BTreeMap<FragmentId, FragmentAttempt>,
+    fragment_pools: HashMap<SessionId, FragmentPool>,
 }
 
 impl Client {
@@ -54,6 +66,7 @@ impl Client {
             flood_id: 0,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: BTreeMap::new(),
+            fragment_pools: HashMap::new(),
         }
     }
 
@@ -80,7 +93,9 @@ impl Client {
         }
     }
 
-    fn handle_command(&mut self, command: ClientCommand) {}
+    fn handle_command(&mut self, command: ClientCommand) {
+        drop(command)
+    }
 
     pub fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
         self.drones.insert_drone(id, sender);
@@ -95,13 +110,39 @@ impl Client {
 
     fn handle_packet(&mut self, packet: Packet) {
         match packet.pack_type {
-            PacketType::MsgFragment(fragment) => drop(fragment),
+            PacketType::MsgFragment(fragment) => self.handle_fragment(fragment, packet.session_id),
             PacketType::FloodRequest(req) => self.begin_flood_response(req, packet.session_id),
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
             PacketType::Ack(ack) => self.handle_ack(ack, packet.routing_header, packet.session_id),
             PacketType::Nack(nack) => {
                 self.handle_nack(nack, packet.routing_header, packet.session_id)
             }
+        }
+    }
+
+    fn handle_fragment(&mut self, fragment: Fragment, session_id: SessionId) {
+        let should_remove = match self.fragment_pools.entry(session_id) {
+            Entry::Occupied(occupied) => {
+                let fragment_pool = occupied.into_mut();
+                let _ = fragment_pool.insert_fragment(fragment);
+                fragment_pool.is_complete()
+            }
+            Entry::Vacant(vacant) => {
+                let result = fragment.fragment_index == 0 && fragment.total_n_fragments == 1;
+                let fragment_pool = FragmentPool::new(fragment).unwrap();
+                vacant.insert(fragment_pool);
+                result
+            }
+        };
+
+        if should_remove {
+            let result = self
+                .fragment_pools
+                .remove(&session_id)
+                .unwrap()
+                .into_string()
+                .unwrap();
+            todo!("{}", result);
         }
     }
 
@@ -329,8 +370,6 @@ mod tests {
     use wg_2024::drone::Drone;
     use wg_2024::network::NodeId;
     use wg_2024::packet::{NodeType, Packet, PacketType};
-
-    const FRAGMENT_DSIZE: usize = 128;
 
     #[test]
     fn test_begin_flood_request_1() {
