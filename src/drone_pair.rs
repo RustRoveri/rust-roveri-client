@@ -25,6 +25,14 @@ impl DronePair {
         }
     }
 
+    pub fn remove_drone(&mut self, id: NodeId) {
+        match &self.drones {
+            [Some((n, _)), _] if *n == id => self.drones[0] = take(&mut self.drones[1]),
+            [_, Some((n, _))] if *n == id => self.drones[1] = None,
+            _ => {}
+        }
+    }
+
     pub fn get_drone(&self, id: NodeId) -> Option<&Sender<Packet>> {
         match &self.drones {
             [Some((n, sender)), _] if *n == id => Some(sender),
@@ -35,29 +43,6 @@ impl DronePair {
 
     pub fn contains_drone(&self, id: NodeId) -> bool {
         matches!(&self.drones, [Some((n, _)), _] | [_, Some((n, _))] if *n == id)
-    }
-
-    pub fn get_other_drone(&self, id: NodeId) -> Option<&Sender<Packet>> {
-        match &self.drones {
-            [Some((id_1, sender_1)), Some((id_2, sender_2))] => {
-                if *id_1 == id {
-                    Some(sender_2)
-                } else if *id_2 == id {
-                    Some(sender_1)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
-    }
-
-    pub fn remove_drone(&mut self, id: NodeId) {
-        match &self.drones {
-            [Some((n, _)), _] if *n == id => self.drones[0] = take(&mut self.drones[1]),
-            [_, Some((n, _))] if *n == id => self.drones[1] = None,
-            _ => {}
-        }
     }
 
     pub fn send_to_drones(&self, packet: Packet) -> Result<(), &str> {

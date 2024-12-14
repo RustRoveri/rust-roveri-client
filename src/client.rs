@@ -1,7 +1,9 @@
-use crossbeam_channel::{select_biased, unbounded, Receiver, Sender};
+use crossbeam_channel::{select_biased, Receiver, Sender};
 use log::info;
 use queues::CircularBuffer;
 use queues::IsQueue;
+use rust_roveri_api::ClientCommand;
+use rust_roveri_api::{FloodId, FragmentId, SessionId};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -9,8 +11,8 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
 
-use crate::topology::Topology;
 use crate::drone_pair::DronePair;
+use crate::topology::Topology;
 
 #[derive(Clone)]
 struct FragmentAttempt {
@@ -19,40 +21,37 @@ struct FragmentAttempt {
     fragment: Fragment,
 }
 
-type FloodId = u64;
-type SourceId = u64;
-type SessionId = u64;
-type FragmentId = (SessionId, FragmentIndex);
-type FragmentIndex = u64;
-
 const BUFFER_LEN: usize = 1024;
 const DROP_TRESHOLD: u8 = 64;
 
 pub struct Client {
     id: NodeId,
-    // command_receiver: Receiver<ClientCommand>,
     packet_receiver: Receiver<Packet>,
+    command_receiver: Receiver<ClientCommand>,
     drones: DronePair,
     topology: Topology,
     poisoned: BTreeSet<NodeId>,
     drpcount: BTreeMap<NodeId, u8>,
     flood_id: FloodId,
-    flood_ids: BTreeSet<(NodeId, FloodId)>,
     fragments_pend: CircularBuffer<FragmentAttempt>,
     fragments_sent: BTreeMap<FragmentId, FragmentAttempt>,
 }
 
 impl Client {
-    pub fn new(id: NodeId, packet_receiver: Receiver<Packet>) -> Self {
+    pub fn new(
+        id: NodeId,
+        packet_receiver: Receiver<Packet>,
+        command_receiver: Receiver<ClientCommand>,
+    ) -> Self {
         Self {
             id,
             packet_receiver,
+            command_receiver,
             drones: DronePair::new(),
             topology: Topology::new(),
             poisoned: BTreeSet::new(),
             drpcount: BTreeMap::new(),
             flood_id: 0,
-            flood_ids: BTreeSet::new(),
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: BTreeMap::new(),
         }
@@ -67,13 +66,21 @@ impl Client {
                         self.handle_packet(packet);
                     }
                 }
+
+                recv(self.command_receiver) -> command => {
+                    if let Ok(command) = command {
+                        self.handle_command(command);
+                    }
+                }
             );
 
             if let Ok(attempt) = self.fragments_pend.remove() {
-                self.handle_attempt(attempt);
+                self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
             }
         }
     }
+
+    fn handle_command(&mut self, command: ClientCommand) {}
 
     pub fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
         self.drones.insert_drone(id, sender);
@@ -125,7 +132,9 @@ impl Client {
                 // Client's fault in the routing algorithm or topology changed.
                 // We must update the knowledge of the topology.
                 // This also clears the dropcount and the poisoned.
-                info!("Client received DestinationIsDrone (malformed packet may have been created)");
+                info!(
+                    "Client received DestinationIsDrone (malformed packet may have been created)"
+                );
                 self.begin_flood_request();
             }
 
@@ -199,18 +208,15 @@ impl Client {
         }
     }
 
-    fn handle_attempt(&mut self, attempt: FragmentAttempt) {
-        if let Some(hops) = self
-            .topology
-            .bfs_without(self.id, attempt.dst, &self.poisoned)
-        {
+    fn send_fragment(&mut self, fragment: Fragment, dst: NodeId, session_id: SessionId) {
+        if let Some(hops) = self.topology.bfs_without(self.id, dst, &self.poisoned) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
-            let pack_type = PacketType::MsgFragment(attempt.fragment);
+            let pack_type = PacketType::MsgFragment(fragment);
             let packet = Packet {
                 routing_header,
                 pack_type,
-                session_id: attempt.session_id,
+                session_id: session_id,
             };
 
             let Some(&next_id) = packet.routing_header.hops.get(1) else {
@@ -219,7 +225,11 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else {
-            let _ = self.fragments_pend.add(attempt);
+            let _ = self.fragments_pend.add(FragmentAttempt {
+                dst,
+                session_id,
+                fragment,
+            });
         }
     }
 
@@ -308,16 +318,19 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use crate::client::Client;
+    use crate::client::ClientCommand;
     use crossbeam_channel::unbounded;
     use rust_roveri::RustRoveri;
+    use std::collections::HashMap;
     use std::thread;
+    use std::time::Duration;
     use wg_2024::controller::DroneCommand;
     use wg_2024::controller::DroneEvent;
     use wg_2024::drone::Drone;
-    use std::collections::HashMap;
-    use std::time::Duration;
     use wg_2024::network::NodeId;
     use wg_2024::packet::{NodeType, Packet, PacketType};
+
+    const FRAGMENT_DSIZE: usize = 128;
 
     #[test]
     fn test_begin_flood_request_1() {
@@ -335,8 +348,9 @@ mod tests {
         const DRONE_3_ID: NodeId = 73;
 
         // Create client channels
-        let (client_recv_tx, client_recv_rx) = unbounded::<Packet>();
-        let mut client = Client::new(CLIENT_ID, client_recv_rx);
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let mut client = Client::new(CLIENT_ID, packet_recv_rx_client, command_recv_rx_client);
 
         // Create drone 1 channels
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
@@ -392,7 +406,7 @@ mod tests {
         // Add senders to simulate the network
         // (client <- 1)
         controller_recv_tx_1
-            .send(DroneCommand::AddSender(CLIENT_ID, client_recv_tx))
+            .send(DroneCommand::AddSender(CLIENT_ID, packet_recv_tx_client))
             .expect("Cant add sender to drone 1 neighbors");
 
         // (client -> 1)
@@ -500,11 +514,13 @@ mod tests {
 
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
-        let mut client = Client::new(CLIENT_ID, packet_recv_rx_client);
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let mut client = Client::new(CLIENT_ID, packet_recv_rx_client, command_recv_rx_client);
 
         // Create server channels (for now a server is just a client)
         let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
-        let mut server = Client::new(SERVER_ID, packet_recv_rx_server);
+        let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ClientCommand>();
+        let mut server = Client::new(SERVER_ID, packet_recv_rx_server, command_recv_rx_server);
 
         // Create drone 1 channels
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
@@ -677,47 +693,6 @@ mod tests {
 }
 
 fn main() {
-    let (_client_recv_tx, client_recv_rx) = unbounded::<Packet>();
-    let mut client = Client::new(69, client_recv_rx);
-
-    let (tx, _rx) = unbounded::<Packet>();
-    client.add_drone(0, tx);
-
-    let (tx, _rx) = unbounded::<Packet>();
-    client.add_drone(1, tx);
-
-    client.flood_id += 1;
-    let flood_response = FloodResponse {
-        flood_id: 0,
-        path_trace: vec![
-            (69, NodeType::Client),
-            (0, NodeType::Drone),
-            (33, NodeType::Drone),
-            (34, NodeType::Drone),
-            (35, NodeType::Drone),
-            (36, NodeType::Server),
-        ],
-    };
-    client.handle_flood_response(flood_response);
-    let flood_response = FloodResponse {
-        flood_id: 0,
-        path_trace: vec![
-            (69, NodeType::Client),
-            (0, NodeType::Drone),
-            (33, NodeType::Drone),
-            (34, NodeType::Drone),
-            (70, NodeType::Drone),
-            (71, NodeType::Drone),
-            (36, NodeType::Server),
-        ],
-    };
-    client.handle_flood_response(flood_response);
-
-    println!("{:?}", client.topology.bfs(69, 36));
-    println!(
-        "{:?}",
-        client.topology.bfs_without(69, 36, &BTreeSet::from([35]))
-    );
 
     //client.run();
     //thread::spawn(move || client.run());

@@ -6,11 +6,6 @@ use std::collections::VecDeque;
 use wg_2024::network::NodeId;
 use wg_2024::packet::NodeType;
 
-type FloodId = u64;
-type SessionId = u64;
-type SourceId = u64;
-type FragmentIndex = u64;
-
 pub struct Topology {
     graph: BTreeMap<NodeId, BTreeSet<NodeId>>,
     types: BTreeMap<NodeId, NodeType>,
