@@ -25,15 +25,16 @@ struct FragmentAttempt {
 }
 
 const BUFFER_LEN: usize = 1024;
-const DROP_TRESHOLD: u8 = 64;
+const DROP_THRESHOLD: u8 = 64;
+const NETWORK_SIZE: usize = 256;
 
 pub struct Client {
     id: NodeId,
 
     // Interfaces
+    drones: DronePair,
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
-    drones: DronePair,
 
     // Flooding
     flood_id: FloodId,
@@ -41,7 +42,7 @@ pub struct Client {
     // Routing
     topology: Topology,
     poisoned: BTreeSet<NodeId>,
-    drpcount: BTreeMap<NodeId, u8>,
+    dropcount: [u8; NETWORK_SIZE],
 
     // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
@@ -62,7 +63,7 @@ impl Client {
             drones: DronePair::new(),
             topology: Topology::new(),
             poisoned: BTreeSet::new(),
-            drpcount: BTreeMap::new(),
+            dropcount: [0; NETWORK_SIZE],
             flood_id: 0,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: BTreeMap::new(),
@@ -184,21 +185,19 @@ impl Client {
                 // A drone dropped the packet due to the packet drop rate.
                 // This may indicate that the route has an overall high pdr.
                 // We first update the drop count for every node of the route.
-                // We then set as poisoned every drone that exceeds DROP_TRESHOLD.
+                // We then set as poisoned every drone that exceeds DROP_THRESHOLD.
                 header
                     .hops
                     .into_iter()
                     .filter(|hop| *hop != self.id)
-                    .for_each(|hop| match self.drpcount.get_mut(&hop) {
+                    .for_each(|hop| match self.dropcount.get_mut(hop as usize) {
                         Some(count) => {
-                            *count += 1;
-                            if *count > DROP_TRESHOLD {
+                            if *count < DROP_THRESHOLD - 1 {
+                                *count += 1;
                                 self.poisoned.insert(hop);
                             }
                         }
-                        None => {
-                            self.drpcount.insert(hop, 1);
-                        }
+                        None => panic!("Unexpected"),
                     });
             }
 
@@ -229,18 +228,16 @@ impl Client {
             .hops
             .into_iter()
             .filter(|hop| *hop != self.id)
-            .for_each(|hop| match self.drpcount.get_mut(&hop) {
+            .for_each(|hop| match self.dropcount.get_mut(hop as usize) {
                 Some(count) => {
                     if *count > 0 {
                         *count -= 1;
-                    }
-                    if *count == 0 {
-                        self.poisoned.remove(&hop);
+                        if *count == 0 {
+                            self.poisoned.remove(&hop);
+                        }
                     }
                 }
-                None => {
-                    self.drpcount.insert(hop, 0);
-                }
+                None => panic!("Unexpected"),
             });
 
         let fragment_id = Self::get_fragment_id(ack, session_id);
@@ -298,7 +295,7 @@ impl Client {
             self.flood_id += 1;
             self.topology.clear();
             self.poisoned.clear();
-            self.drpcount.clear();
+            self.dropcount.fill(0);
         }
     }
 
