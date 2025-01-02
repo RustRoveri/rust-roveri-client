@@ -5,14 +5,11 @@ use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::{FloodId, FragmentId, SessionId};
 use std::collections::hash_map::Entry;
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::collections::HashMap;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
-use std::collections::HashSet;
 
 use crate::drone_pair::DronePair;
 use crate::fragment_pool::FragmentPool;
@@ -26,28 +23,21 @@ struct FragmentAttempt {
 }
 
 const BUFFER_LEN: usize = 1024;
-const DROP_THRESHOLD: u8 = 64;
-const NETWORK_SIZE: usize = 256;
 
 pub struct Client {
     id: NodeId,
+
+    flood_id: FloodId,
+    topology: Topology,
 
     // Interfaces
     drones: DronePair,
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
 
-    // Flooding
-    flood_id: FloodId,
-
-    // Routing
-    topology: Topology,
-    poisoned: HashSet<NodeId>,
-    dropcount: [u8; NETWORK_SIZE],
-
     // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
-    fragments_sent: BTreeMap<FragmentId, FragmentAttempt>,
+    fragments_sent: HashMap<FragmentId, FragmentAttempt>,
     fragment_pools: HashMap<SessionId, FragmentPool>,
 }
 
@@ -63,11 +53,9 @@ impl Client {
             command_receiver,
             drones: DronePair::new(),
             topology: Topology::new(),
-            poisoned: HashSet::new(),
-            dropcount: [0; NETWORK_SIZE],
             flood_id: 0,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
-            fragments_sent: BTreeMap::new(),
+            fragments_sent: HashMap::new(),
             fragment_pools: HashMap::new(),
         }
     }
@@ -169,6 +157,7 @@ impl Client {
                 // This also clears the dropcount and the poisoned.
                 info!("Client received ErrorInRouting (malformed packet may have been created)");
                 self.begin_flood_request();
+                self.topology.clear();
             }
 
             NackType::DestinationIsDrone => {
@@ -179,6 +168,7 @@ impl Client {
                     "Client received DestinationIsDrone (malformed packet may have been created)"
                 );
                 self.begin_flood_request();
+                self.topology.clear();
             }
 
             NackType::Dropped => {
@@ -187,19 +177,7 @@ impl Client {
                 // This may indicate that the route has an overall high pdr.
                 // We first update the drop count for every node of the route.
                 // We then set as poisoned every drone that exceeds DROP_THRESHOLD.
-                header
-                    .hops
-                    .into_iter()
-                    .filter(|hop| *hop != self.id)
-                    .for_each(|hop| match self.dropcount.get_mut(hop as usize) {
-                        Some(count) => {
-                            if *count < DROP_THRESHOLD - 1 {
-                                *count += 1;
-                                self.poisoned.insert(hop);
-                            }
-                        }
-                        None => panic!("Unexpected"),
-                    });
+                self.topology.increase_dropcount_but(header.hops, self.id);
             }
 
             NackType::UnexpectedRecipient(id) => {
@@ -210,7 +188,7 @@ impl Client {
                 // We therefore make it so the faulty drone doesn't forward
                 // the packet to the same unwanted neighbor (adding the unwanted
                 // neighbor to the poisoned set)
-                self.poisoned.insert(id);
+                self.topology.insert_poisoned(id);
             }
         }
 
@@ -225,21 +203,7 @@ impl Client {
     }
 
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
-        header
-            .hops
-            .into_iter()
-            .filter(|hop| *hop != self.id)
-            .for_each(|hop| match self.dropcount.get_mut(hop as usize) {
-                Some(count) => {
-                    if *count > 0 {
-                        *count -= 1;
-                        if *count == 0 {
-                            self.poisoned.remove(&hop);
-                        }
-                    }
-                }
-                None => panic!("Unexpected"),
-            });
+        self.topology.decrease_dropcount_but(header.hops, self.id);
 
         let fragment_id = Self::get_fragment_id(ack, session_id);
         if self.fragments_sent.remove(&fragment_id).is_none() {
@@ -248,7 +212,7 @@ impl Client {
     }
 
     fn send_fragment(&mut self, fragment: Fragment, dst: NodeId, session_id: SessionId) {
-        if let Some(hops) = self.topology.bfs_without(self.id, dst, &self.poisoned) {
+        if let Some(hops) = self.topology.bfs_without(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
             let pack_type = PacketType::MsgFragment(fragment);
@@ -294,9 +258,6 @@ impl Client {
             panic!("{}", msg);
         } else {
             self.flood_id += 1;
-            self.topology.clear();
-            self.poisoned.clear();
-            self.dropcount.fill(0);
         }
     }
 
