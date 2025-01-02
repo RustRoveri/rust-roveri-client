@@ -12,6 +12,7 @@ use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
+use std::collections::HashSet;
 
 use crate::drone_pair::DronePair;
 use crate::fragment_pool::FragmentPool;
@@ -41,7 +42,7 @@ pub struct Client {
 
     // Routing
     topology: Topology,
-    poisoned: BTreeSet<NodeId>,
+    poisoned: HashSet<NodeId>,
     dropcount: [u8; NETWORK_SIZE],
 
     // Fragments
@@ -62,7 +63,7 @@ impl Client {
             command_receiver,
             drones: DronePair::new(),
             topology: Topology::new(),
-            poisoned: BTreeSet::new(),
+            poisoned: HashSet::new(),
             dropcount: [0; NETWORK_SIZE],
             flood_id: 0,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),

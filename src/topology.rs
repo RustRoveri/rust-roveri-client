@@ -63,7 +63,7 @@ impl Topology {
         }
     }
 
-    // O(nlogn + m) = O(n^2)
+    // O(n + m) = O(n^2)
     pub fn clear(&mut self) {
         self.types.clear();
         self.graph.clear();
@@ -73,7 +73,7 @@ impl Topology {
         &self,
         src: NodeId,
         dst: NodeId,
-        poisoned: &BTreeSet<NodeId>,
+        poisoned: &HashSet<NodeId>,
     ) -> Option<Vec<NodeId>> {
         let mut queue = VecDeque::<NodeId>::new();
         let mut visited = HashSet::<NodeId>::new();
