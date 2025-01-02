@@ -1,13 +1,13 @@
-use wg_2024::packet::{Fragment, FRAGMENT_DSIZE};
 use std::str;
+use wg_2024::packet::{Fragment, FRAGMENT_DSIZE};
 
-pub struct FragmentPool {
+pub struct Assembler {
     fragments: Vec<[u8; FRAGMENT_DSIZE]>,
     count: usize,
     capacity: usize,
 }
 
-impl FragmentPool {
+impl Assembler {
     pub fn new(fragment: Fragment) -> Option<Self> {
         let capacity = fragment.total_n_fragments as usize;
         let index = fragment.fragment_index as usize;
@@ -26,7 +26,7 @@ impl FragmentPool {
         }
     }
 
-    pub fn insert_fragment(&mut self, fragment: Fragment) -> Result<(), &str> {
+    pub fn insert_fragment(&mut self, fragment: Fragment) -> Result<(), String> {
         let capacity = fragment.total_n_fragments as usize;
         let index = fragment.fragment_index as usize;
         if capacity == self.capacity {
@@ -35,29 +35,34 @@ impl FragmentPool {
                 self.count += 1;
                 Ok(())
             } else {
-                Err("Fragment index is outside of bounds")
+                Err(format!("Fragment index {} is outside of bounds", index))
             }
         } else {
-            Err("Fragment capacity is not the same as the message")
+            Err(format!(
+                "Fragment capacity ({}) is not the same as the message ({})",
+                capacity, self.capacity,
+            ))
         }
     }
 
     pub fn is_complete(&self) -> bool {
         self.count == self.capacity
     }
+}
 
-    pub fn into_string(self) -> Option<String> {
-        if self.count == self.capacity {
+impl Into<String> for Assembler {
+    fn into(self) -> String {
+        if self.is_complete() {
             let mut result = String::with_capacity(self.count * FRAGMENT_DSIZE);
             for fragment in self.fragments {
                 match str::from_utf8(&fragment) {
                     Ok(fragment) => result.push_str(fragment),
-                    Err(_) => panic!("Unexpected: cannot convert to char"),
+                    Err(_) => panic!("Unexpected: cannot convert fragment to string"),
                 }
             }
-            Some(result)
+            result
         } else {
-            None
+            panic!("Could not create string from incomplete assembler");
         }
     }
 }

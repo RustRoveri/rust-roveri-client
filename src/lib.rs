@@ -1,6 +1,6 @@
 mod client;
 mod topology;
+mod assembler;
 mod drone_pair;
-mod fragment_pool;
 
 pub use client::Client;

@@ -11,8 +11,8 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
 };
 
+use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
-use crate::fragment_pool::FragmentPool;
 use crate::topology::Topology;
 
 #[derive(Clone)]
@@ -38,7 +38,7 @@ pub struct Client {
     // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
     fragments_sent: HashMap<FragmentId, FragmentAttempt>,
-    fragment_pools: HashMap<SessionId, FragmentPool>,
+    assemblers: HashMap<SessionId, Assembler>,
 }
 
 impl Client {
@@ -56,7 +56,7 @@ impl Client {
             flood_id: 0,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: HashMap::new(),
-            fragment_pools: HashMap::new(),
+            assemblers: HashMap::new(),
         }
     }
 
@@ -111,27 +111,22 @@ impl Client {
     }
 
     fn handle_fragment(&mut self, fragment: Fragment, session_id: SessionId) {
-        let should_remove = match self.fragment_pools.entry(session_id) {
+        let should_remove = match self.assemblers.entry(session_id) {
             Entry::Occupied(occupied) => {
-                let fragment_pool = occupied.into_mut();
-                let _ = fragment_pool.insert_fragment(fragment);
-                fragment_pool.is_complete()
+                let assembler = occupied.into_mut();
+                let _ = assembler.insert_fragment(fragment);
+                assembler.is_complete()
             }
             Entry::Vacant(vacant) => {
                 let result = fragment.fragment_index == 0 && fragment.total_n_fragments == 1;
-                let fragment_pool = FragmentPool::new(fragment).unwrap();
-                vacant.insert(fragment_pool);
+                let assembler = Assembler::new(fragment).unwrap();
+                vacant.insert(assembler);
                 result
             }
         };
 
         if should_remove {
-            let result = self
-                .fragment_pools
-                .remove(&session_id)
-                .unwrap()
-                .into_string()
-                .unwrap();
+            let result: String = self.assemblers.remove(&session_id).unwrap().into();
             todo!("{}", result);
         }
     }
