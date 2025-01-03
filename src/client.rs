@@ -35,11 +35,9 @@ pub struct Client {
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
 
-    // Outgoing messages
+    // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
-    fragments_sent: HashMap<SessionId, HashMap<FragmentIndex, FragmentAttempt>>,
-
-    // Incoming messages
+    fragments_sent: HashMap<FragmentId, FragmentAttempt>,
     assemblers: HashMap<SessionId, Assembler>,
 }
 
@@ -136,7 +134,6 @@ impl Client {
         };
 
         if is_complete {
-            // Get message string
             let message: String = match self.assemblers.remove(&session_id) {
                 Some(result) => result.into(),
                 None => panic!(
@@ -144,10 +141,6 @@ impl Client {
                     session_id
                 ),
             };
-
-            // Remove cached fragments
-            self.fragments_sent.remove(&session_id);
-
             todo!("Handle received message");
         }
     }
@@ -208,12 +201,11 @@ impl Client {
             }
         }
 
-        let Some(session) = self.fragments_sent.get_mut(&session_id) else {
-            panic!("Could not find session");
-        };
-
-        let Some(attempt) = session.remove(&nack.fragment_index) else {
-            panic!("Could not find dropped fragment");
+        let Some(attempt) = self
+            .fragments_sent
+            .remove(&(session_id, nack.fragment_index))
+        else {
+            panic!("Could not find attempt");
         };
 
         let _ = self.fragments_pend.add(attempt);
@@ -222,8 +214,9 @@ impl Client {
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
         self.topology.decrease_dropcount_but(header.hops, self.id);
 
+        // Remove acknowledged fragment from cache
         let fragment_id = Self::get_fragment_id(ack, session_id);
-        if self.fragments_sent.remove(&session_id).is_none() {
+        if self.fragments_sent.remove(&fragment_id).is_none() {
             panic!("Could not find acknowledged fragment");
         }
     }
@@ -232,7 +225,7 @@ impl Client {
         if let Some(hops) = self.topology.bfs_without(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
-            let pack_type = PacketType::MsgFragment(fragment.clone());
+            let pack_type = PacketType::MsgFragment(fragment);
             let packet = Packet {
                 routing_header,
                 pack_type,
@@ -244,21 +237,6 @@ impl Client {
             };
 
             self.send_packet_to_drone(packet, next_id);
-
-            // Save fragment in case it gets dropped
-            let session = self
-                .fragments_sent
-                .entry(session_id)
-                .or_insert_with(|| HashMap::new());
-
-            session.insert(
-                fragment.fragment_index,
-                FragmentAttempt {
-                    dst,
-                    session_id,
-                    fragment,
-                },
-            );
         } else {
             let _ = self.fragments_pend.add(FragmentAttempt {
                 dst,
