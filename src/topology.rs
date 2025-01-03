@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
+use queues::CircularBuffer;
+use queues::IsQueue;
 use wg_2024::network::NodeId;
 use wg_2024::packet::NodeType;
 
@@ -45,7 +47,7 @@ impl Topology {
         self.graph[v_id as usize].remove(&u_id);
     }
 
-    // O(n + m) = O(n^2)
+    // O(n)
     pub fn clear(&mut self) {
         // Types doesn't need to be cleared
         self.graph.fill(const { BTreeSet::new() });
@@ -53,6 +55,7 @@ impl Topology {
         self.dropcount.fill(0);
     }
 
+    // O(n + m) = O(n^2)
     pub fn bfs_without(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         let mut queue = VecDeque::<NodeId>::new();
         let mut visited = [false; NETWORK_SIZE];
@@ -83,13 +86,13 @@ impl Topology {
     }
 
     pub fn bfs(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
-        let mut queue = VecDeque::<NodeId>::new();
+        let mut queue = CircularBuffer::new(NETWORK_SIZE);
         let mut visited = [false; NETWORK_SIZE];
         let mut parents = [None; NETWORK_SIZE];
-        queue.push_back(src);
+        let _ = queue.add(src);
         visited[src as usize] = true;
 
-        while let Some(mut u) = queue.pop_front() {
+        while let Ok(mut u) = queue.remove() {
             if u == dst {
                 let mut hops = Vec::from([u]);
                 while let Some(parent) = parents[u as usize] {
@@ -103,7 +106,7 @@ impl Topology {
                 if !visited[v as usize] {
                     visited[v as usize] = true;
                     parents[v as usize] = Some(u);
-                    queue.push_back(v);
+                    let _ = queue.add(v);
                 }
             }
         }

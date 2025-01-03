@@ -3,7 +3,7 @@ use log::info;
 use queues::CircularBuffer;
 use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
-use rust_roveri_api::{FloodId, FragmentId, SessionId};
+use rust_roveri_api::{FloodId, FragmentId, FragmentIndex, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -26,8 +26,8 @@ const BUFFER_LEN: usize = 1024;
 
 pub struct Client {
     id: NodeId,
-
     flood_id: FloodId,
+    should_terminate: bool,
     topology: Topology,
 
     // Interfaces
@@ -35,9 +35,11 @@ pub struct Client {
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
 
-    // Fragments
+    // Outgoing messages
     fragments_pend: CircularBuffer<FragmentAttempt>,
-    fragments_sent: HashMap<FragmentId, FragmentAttempt>,
+    fragments_sent: HashMap<SessionId, HashMap<FragmentIndex, FragmentAttempt>>,
+
+    // Incoming messages
     assemblers: HashMap<SessionId, Assembler>,
 }
 
@@ -49,11 +51,12 @@ impl Client {
     ) -> Self {
         Self {
             id,
+            flood_id: 0,
+            should_terminate: false,
+            topology: Topology::new(),
+            drones: DronePair::new(),
             packet_receiver,
             command_receiver,
-            drones: DronePair::new(),
-            topology: Topology::new(),
-            flood_id: 0,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: HashMap::new(),
             assemblers: HashMap::new(),
@@ -62,7 +65,7 @@ impl Client {
 
     pub fn run(&mut self) {
         println!("{}", self.topology);
-        loop {
+        while !self.should_terminate {
             select_biased!(
                 recv(self.packet_receiver) -> packet => {
                     if let Ok(packet) = packet {
@@ -84,7 +87,11 @@ impl Client {
     }
 
     fn handle_command(&mut self, command: ClientCommand) {
-        drop(command)
+        match command {
+            ClientCommand::InsertDrone(id, sender) => self.add_drone(id, sender),
+            ClientCommand::RemoveDrone(id) => self.remove_drone(id),
+            ClientCommand::Crash => self.should_terminate = true,
+        }
     }
 
     pub fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
@@ -111,7 +118,7 @@ impl Client {
     }
 
     fn handle_fragment(&mut self, fragment: Fragment, session_id: SessionId) {
-        let should_remove = match self.assemblers.entry(session_id) {
+        let is_complete = match self.assemblers.entry(session_id) {
             Entry::Occupied(occupied) => {
                 let assembler = occupied.into_mut();
                 let _ = assembler.insert_fragment(fragment);
@@ -119,15 +126,29 @@ impl Client {
             }
             Entry::Vacant(vacant) => {
                 let result = fragment.fragment_index == 0 && fragment.total_n_fragments == 1;
-                let assembler = Assembler::new(fragment).unwrap();
-                vacant.insert(assembler);
+                if let Some(assembler) = Assembler::new(fragment) {
+                    vacant.insert(assembler);
+                } else {
+                    info!("Malformed fragment (ignored)");
+                }
                 result
             }
         };
 
-        if should_remove {
-            let result: String = self.assemblers.remove(&session_id).unwrap().into();
-            todo!("{}", result);
+        if is_complete {
+            // Get message string
+            let message: String = match self.assemblers.remove(&session_id) {
+                Some(result) => result.into(),
+                None => panic!(
+                    "Unexpected: assembler does not contain session id {}",
+                    session_id
+                ),
+            };
+
+            // Remove cached fragments
+            self.fragments_sent.remove(&session_id);
+
+            todo!("Handle received message");
         }
     }
 
@@ -187,10 +208,11 @@ impl Client {
             }
         }
 
-        let Some(attempt) = self
-            .fragments_sent
-            .remove(&(session_id, nack.fragment_index))
-        else {
+        let Some(session) = self.fragments_sent.get_mut(&session_id) else {
+            panic!("Could not find session");
+        };
+
+        let Some(attempt) = session.remove(&nack.fragment_index) else {
             panic!("Could not find dropped fragment");
         };
 
@@ -201,7 +223,7 @@ impl Client {
         self.topology.decrease_dropcount_but(header.hops, self.id);
 
         let fragment_id = Self::get_fragment_id(ack, session_id);
-        if self.fragments_sent.remove(&fragment_id).is_none() {
+        if self.fragments_sent.remove(&session_id).is_none() {
             panic!("Could not find acknowledged fragment");
         }
     }
@@ -210,7 +232,7 @@ impl Client {
         if let Some(hops) = self.topology.bfs_without(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
-            let pack_type = PacketType::MsgFragment(fragment);
+            let pack_type = PacketType::MsgFragment(fragment.clone());
             let packet = Packet {
                 routing_header,
                 pack_type,
@@ -222,6 +244,21 @@ impl Client {
             };
 
             self.send_packet_to_drone(packet, next_id);
+
+            // Save fragment in case it gets dropped
+            let session = self
+                .fragments_sent
+                .entry(session_id)
+                .or_insert_with(|| HashMap::new());
+
+            session.insert(
+                fragment.fragment_index,
+                FragmentAttempt {
+                    dst,
+                    session_id,
+                    fragment,
+                },
+            );
         } else {
             let _ = self.fragments_pend.add(FragmentAttempt {
                 dst,

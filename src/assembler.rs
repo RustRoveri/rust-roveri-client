@@ -14,7 +14,7 @@ impl Assembler {
         if index < capacity {
             Some(Self {
                 fragments: {
-                    let mut vec = Vec::with_capacity(capacity as usize);
+                    let mut vec = Vec::with_capacity(capacity);
                     vec[index] = fragment.data;
                     vec
                 },
