@@ -5,7 +5,7 @@ use queues::IsQueue;
 use wg_2024::network::NodeId;
 use wg_2024::packet::NodeType;
 
-const NETWORK_SIZE: usize = 256;
+const NETWORK_SIZE: usize = u8::MAX as usize;
 const DROP_THRESHOLD: u8 = 64;
 
 pub struct Topology {

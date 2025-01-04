@@ -15,6 +15,12 @@ use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
 use crate::topology::Topology;
 
-pub struct Browser {
+pub struct BrowserClient {
     client: Client,
+}
+
+impl BrowserClient {
+    pub fn run(&mut self) {
+        client.run();
+    }
 }
