@@ -3,7 +3,9 @@ use log::info;
 use queues::CircularBuffer;
 use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
-use rust_roveri_api::{FloodId, FragmentId, SessionId, ClientMessage, GuiMessage, GuiMessageAttempt};
+use rust_roveri_api::{
+    FloodId, FragmentId, GuiMessage, SessionId,
+};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -36,7 +38,7 @@ pub struct Client {
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
     message_receiver: Receiver<GuiMessage>,
-    message_sender: Sender<ClientMessage>,
+    message_sender: Sender<GuiMessage>,
 
     // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
@@ -51,7 +53,7 @@ impl Client {
         packet_receiver: Receiver<Packet>,
         command_receiver: Receiver<ClientCommand>,
         message_receiver: Receiver<GuiMessage>,
-        message_sender: Sender<ClientMessage>,
+        message_sender: Sender<GuiMessage>,
     ) -> Self {
         Self {
             id,
@@ -87,8 +89,8 @@ impl Client {
                 }
 
                 recv(self.message_receiver) -> message => {
-                    if let Ok(message) = message {
-                        self.handle_message(message);
+                    if let Ok((dst, data)) = message {
+                        self.send_message(dst, data);
                     }
                 }
             );
@@ -123,7 +125,9 @@ impl Client {
 
     fn handle_packet(&mut self, packet: Packet) {
         match packet.pack_type {
-            PacketType::MsgFragment(fragment) => self.handle_fragment(fragment, packet.session_id),
+            PacketType::MsgFragment(fragment) => {
+                self.handle_fragment(fragment, packet.routing_header, packet.session_id)
+            }
             PacketType::FloodRequest(req) => self.begin_flood_response(req, packet.session_id),
             PacketType::FloodResponse(res) => self.handle_flood_response(res),
             PacketType::Ack(ack) => self.handle_ack(ack, packet.routing_header, packet.session_id),
@@ -133,7 +137,12 @@ impl Client {
         }
     }
 
-    fn handle_fragment(&mut self, fragment: Fragment, session_id: SessionId) {
+    fn handle_fragment(
+        &mut self,
+        fragment: Fragment,
+        header: SourceRoutingHeader,
+        session_id: SessionId,
+    ) {
         let is_complete = match self.assemblers.entry(session_id) {
             Entry::Occupied(occupied) => {
                 let assembler = occupied.into_mut();
@@ -159,7 +168,13 @@ impl Client {
                     session_id
                 ),
             };
-            let _ = self.message_sender.send(ClientMessage::Message(message));
+            if let Some(&sender) = header.hops.first() {
+                let _ = self
+                    .message_sender
+                    .send((sender, message));
+            } else {
+                panic!("Hops vector the received fragment is empty");
+            }
         }
     }
 
@@ -346,7 +361,7 @@ impl Client {
         (a + (b - 1)) / b
     }
 
-    fn send(&mut self, dst: NodeId, data: Vec<u8>) {
+    fn send_message(&mut self, dst: NodeId, data: Vec<u8>) {
         let total_n_fragments = Self::div_up(data.len(), FRAGMENT_DSIZE) as u64;
         data.chunks(FRAGMENT_DSIZE)
             .enumerate()
@@ -368,17 +383,6 @@ impl Client {
                 let _ = self.fragments_pend.add(attempt);
             });
         let _ = self.session_id.wrapping_add(1);
-    }
-
-    pub fn handle_message(&mut self, message: GuiMessage) {
-        match message {
-            GuiMessage::GetServers => {
-                self.get_servers();
-            }
-            GuiMessage::Message(GuiMessageAttempt { dst, data }) => {
-                self.send(dst, data)
-            }
-        }
     }
 
     pub fn get_servers(&self) -> Vec<NodeId> {
