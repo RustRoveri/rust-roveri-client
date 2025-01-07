@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 crossbeam-channel = "0.5.13"
+eframe = "0.30.0"
 log = "0.4.22"
 queues = "1.0.2"
 rust-roveri = { git = "ssh://git@github.com/RustRoveri/rust-roveri.git" }
