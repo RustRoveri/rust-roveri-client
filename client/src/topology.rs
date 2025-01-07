@@ -162,8 +162,27 @@ impl Topology {
         self.poisoned[id as usize] = true;
     }
 
-    pub fn get_servers(&self) -> Vec<NodeId> {
-        todo!("BFS TO REACH SERVERS");
+    pub fn get_servers(&self, src: NodeId) -> Vec<NodeId> {
+        let mut queue = CircularBuffer::new(NETWORK_SIZE);
+        let mut visited = [false; NETWORK_SIZE];
+        let mut servers = Vec::new();
+        let _ = queue.add(src);
+        visited[src as usize] = true;
+
+        while let Ok(u) = queue.remove() {
+            if matches!(self.types[u as usize], NodeType::Server) {
+                servers.push(u);
+            }
+
+            for &v in self.graph[u as usize].iter() {
+                if !visited[v as usize] {
+                    visited[v as usize] = true;
+                    let _ = queue.add(v);
+                }
+            }
+        }
+
+        servers
     }
 }
 

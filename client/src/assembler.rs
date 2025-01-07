@@ -66,3 +66,13 @@ impl Into<String> for Assembler {
         }
     }
 }
+
+impl Into<Vec<u8>> for Assembler {
+    fn into(self) -> Vec<u8> {
+        if self.is_complete() {
+            self.fragments.into_iter().flatten().collect()
+        } else {
+            panic!("Could not create string from incomplete assembler");
+        }
+    }
+}

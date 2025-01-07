@@ -1,0 +1,12 @@
+[package]
+name = "client"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+crossbeam-channel.workspace = true
+wg_2024.workspace = true
+postcard.workspace = true
+rust-roveri-api.workspace = true
+log = "0.4.22"
+queues = "1.0.2"

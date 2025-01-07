@@ -1,13 +1,14 @@
-[package]
-name = "client"
-version = "0.1.0"
-edition = "2021"
+[workspace]
+resolver = "1"
+members = [
+    "client",
+]
 
-[dependencies]
+[workspace.dependencies]
 crossbeam-channel = "0.5.13"
 eframe = "0.30.0"
 log = "0.4.22"
-queues = "1.0.2"
+postcard = { version = "1.1.1", features = ["alloc"] }
 rust-roveri = { git = "ssh://git@github.com/RustRoveri/rust-roveri.git" }
 rust-roveri-api = { git = "ssh://git@github.com/RustRoveri/rust-roveri-api.git" }
 wg_2024 = { git = "https://github.com/WGL-2024/WGL_repo_2024.git", features = ["serialize"] }
