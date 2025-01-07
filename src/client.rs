@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
+    FRAGMENT_DSIZE,
 };
 
 use crate::assembler::Assembler;
@@ -24,6 +25,14 @@ struct FragmentAttempt {
 
 const BUFFER_LEN: usize = 1024;
 
+pub type AppId = u32;
+
+pub struct AppMessage {
+    app: AppId,
+    dst: NodeId,
+    data: String,
+}
+
 pub struct Client {
     id: NodeId,
     flood_id: FloodId,
@@ -34,11 +43,14 @@ pub struct Client {
     drones: DronePair,
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
+    message_receiver: Receiver<AppMessage>,
+    message_sender: HashMap<AppId, Sender<String>>,
 
     // Fragments
     fragments_pend: CircularBuffer<FragmentAttempt>,
     fragments_sent: HashMap<FragmentId, FragmentAttempt>,
     assemblers: HashMap<SessionId, Assembler>,
+    session_id: SessionId,
 }
 
 impl Client {
@@ -46,6 +58,7 @@ impl Client {
         id: NodeId,
         packet_receiver: Receiver<Packet>,
         command_receiver: Receiver<ClientCommand>,
+        message_receiver: Receiver<AppMessage>,
     ) -> Self {
         Self {
             id,
@@ -55,9 +68,12 @@ impl Client {
             drones: DronePair::new(),
             packet_receiver,
             command_receiver,
+            message_receiver,
+            message_sender: HashMap::new(),
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
             fragments_sent: HashMap::new(),
             assemblers: HashMap::new(),
+            session_id: 0,
         }
     }
 
@@ -76,6 +92,12 @@ impl Client {
                         self.handle_command(command);
                     }
                 }
+
+                recv(self.message_receiver) -> message => {
+                    if let Ok(message) = message {
+                        self.handle_message(message);
+                    }
+                }
             );
 
             if let Ok(attempt) = self.fragments_pend.remove() {
@@ -86,9 +108,12 @@ impl Client {
 
     fn handle_command(&mut self, command: ClientCommand) {
         match command {
-            ClientCommand::InsertDrone(id, sender) => self.add_drone(id, sender),
+            ClientCommand::AddDrone(id, sender) => self.add_drone(id, sender),
             ClientCommand::RemoveDrone(id) => self.remove_drone(id),
-            ClientCommand::Crash => self.should_terminate = true,
+            ClientCommand::Crash => {
+                println!("Crashing client {}", self.id);
+                self.should_terminate = true;
+            }
         }
     }
 
@@ -186,7 +211,7 @@ impl Client {
                 // This may indicate that the route has an overall high pdr.
                 // We first update the drop count for every node of the route.
                 // We then set as poisoned every drone that exceeds DROP_THRESHOLD.
-                self.topology.increase_dropcount_but(header.hops, self.id);
+                self.topology.increase_dropcount(header.hops);
             }
 
             NackType::UnexpectedRecipient(id) => {
@@ -212,7 +237,7 @@ impl Client {
     }
 
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
-        self.topology.decrease_dropcount_but(header.hops, self.id);
+        self.topology.decrease_dropcount(header.hops);
 
         // Remove acknowledged fragment from cache
         let fragment_id = Self::get_fragment_id(ack, session_id);
@@ -322,6 +347,47 @@ impl Client {
 
     fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
         (session_id, ack.fragment_index)
+    }
+
+    fn div_up(a: usize, b: usize) -> usize {
+        (a + (b - 1)) / b
+    }
+
+    fn send(&mut self, data: String, dst: NodeId) {
+        let total_n_fragments = Self::div_up(data.len(), FRAGMENT_DSIZE) as u64;
+        data.as_bytes()
+            .chunks(FRAGMENT_DSIZE)
+            .enumerate()
+            .map(|(index, data)| {
+                let mut fragment = Fragment {
+                    fragment_index: index as u64,
+                    total_n_fragments,
+                    length: data.len() as u8,
+                    data: [0; FRAGMENT_DSIZE],
+                };
+                fragment.data[0..data.len()].copy_from_slice(data);
+                FragmentAttempt {
+                    dst,
+                    session_id: self.session_id,
+                    fragment,
+                }
+            })
+            .for_each(|attempt| {
+                let _ = self.fragments_pend.add(attempt);
+            });
+        let _ = self.session_id.wrapping_add(1);
+    }
+
+    fn recv(&mut self) -> Option<String> {
+        todo!()
+    }
+
+    fn get_servers(&self) -> Vec<NodeId> {
+        self.topology.get_servers()
+    }
+
+    fn handle_message(&mut self, message: AppMessage) {
+        self.send(message.data, message.dst);
     }
 }
 
@@ -698,10 +764,4 @@ mod tests {
         let _ = assert!(handle_2.join().is_ok(), "Drone 2 panicked");
         let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
     }
-}
-
-fn main() {
-
-    //client.run();
-    //thread::spawn(move || client.run());
 }

@@ -1,7 +1,7 @@
-use std::collections::BTreeSet;
-use std::collections::VecDeque;
 use queues::CircularBuffer;
 use queues::IsQueue;
+use std::collections::BTreeSet;
+use std::collections::VecDeque;
 use wg_2024::network::NodeId;
 use wg_2024::packet::NodeType;
 
@@ -122,40 +122,48 @@ impl Topology {
         }
     }
 
-    pub fn increase_dropcount_but(&mut self, hops: Vec<NodeId>, id: NodeId) {
-        hops.into_iter().filter(|hop| *hop != id).for_each(|hop| {
-            let index = hop as usize;
-            match self.dropcount.get_mut(index) {
-                Some(count) => {
-                    if *count < DROP_THRESHOLD - 1 {
-                        *count += 1;
-                        self.poisoned[index] = true;
-                    }
-                }
-                None => panic!("The node id is outside of the u8 bounds"),
-            }
-        });
-    }
-
-    pub fn decrease_dropcount_but(&mut self, hops: Vec<NodeId>, id: NodeId) {
-        hops.into_iter().filter(|hop| *hop != id).for_each(|hop| {
-            let index = hop as usize;
-            match self.dropcount.get_mut(index) {
-                Some(count) => {
-                    if *count > 0 {
-                        *count -= 1;
-                        if *count == 0 {
-                            self.poisoned[index] = false;
+    pub fn increase_dropcount(&mut self, hops: Vec<NodeId>) {
+        hops.into_iter()
+            .filter(|&id| matches!(self.types[id as usize], NodeType::Drone))
+            .for_each(|hop| {
+                let index = hop as usize;
+                match self.dropcount.get_mut(index) {
+                    Some(count) => {
+                        if *count < DROP_THRESHOLD - 1 {
+                            *count += 1;
+                            self.poisoned[index] = true;
                         }
                     }
+                    None => panic!("The node id is outside of the u8 bounds"),
                 }
-                None => panic!("The node id is outside of the u8 bounds"),
-            }
-        });
+            });
+    }
+
+    pub fn decrease_dropcount(&mut self, hops: Vec<NodeId>) {
+        hops.into_iter()
+            .filter(|&id| matches!(self.types[id as usize], NodeType::Drone))
+            .for_each(|hop| {
+                let index = hop as usize;
+                match self.dropcount.get_mut(index) {
+                    Some(count) => {
+                        if *count > 0 {
+                            *count -= 1;
+                            if *count == 0 {
+                                self.poisoned[index] = false;
+                            }
+                        }
+                    }
+                    None => panic!("The node id is outside of the u8 bounds"),
+                }
+            });
     }
 
     pub fn insert_poisoned(&mut self, id: NodeId) {
         self.poisoned[id as usize] = true;
+    }
+
+    pub fn get_servers(&self) -> Vec<NodeId> {
+        todo!("BFS TO REACH SERVERS");
     }
 }
 
@@ -167,16 +175,18 @@ impl Display for Topology {
     fn fmt(&self, fmt: &mut Formatter) -> Result<(), Error> {
         let mut result = String::new();
         for (u_id, u_adj) in self.graph.iter().enumerate() {
-            result.push_str(&u_id.to_string());
-            result.push_str(&self.get_node_type(u_id as NodeId));
-            result.push_str(":\t");
-            let adj = u_adj
-                .iter()
-                .map(|id| format!("{}{}", id, self.get_node_type(*id)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            result.push_str(&adj);
-            result.push('\n');
+            if u_adj.len() > 0 {
+                result.push_str(&u_id.to_string());
+                result.push_str(&self.get_node_type(u_id as NodeId));
+                result.push_str(":\t");
+                let adj = u_adj
+                    .iter()
+                    .map(|id| format!("{}{}", id, self.get_node_type(*id)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                result.push_str(&adj);
+                result.push('\n');
+            }
         }
         write!(fmt, "{}", result)
     }
