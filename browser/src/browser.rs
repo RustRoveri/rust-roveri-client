@@ -7,6 +7,7 @@ use postcard::{from_bytes, to_allocvec};
 use queues::CircularBuffer;
 use queues::IsQueue;
 use regex::Regex;
+use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::thread;
@@ -16,7 +17,6 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use rust_roveri_api::ContentResponse;
 
 use crate::undo_stack::UndoStack;
 
@@ -179,11 +179,10 @@ impl App for Browser {
             BrowserState::List(page) => page.ui(&mut self.events, ctx),
             BrowserState::TextContent(page) => page.ui(&mut self.events, ctx),
             BrowserState::ImageContent(page) => page.ui(&mut self.events, ctx),
-            _ => {
+            BrowserState::AudioContent(_) => {
                 self.events
                     .add(BrowserEvent::SetState(BrowserState::Error(ErrorPage::new(
-                        "The content that is trying to be displayed is not yet supported"
-                            .to_string(),
+                        "Audio content is not yet supported".to_string(),
                     ))));
             }
         };
