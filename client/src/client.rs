@@ -200,6 +200,7 @@ impl Client {
                 info!("Client received ErrorInRouting (malformed packet may have been created)");
                 self.begin_flood_request();
                 self.topology.clear();
+                thread::sleep(Duration::from_millis(100));
             }
 
             NackType::DestinationIsDrone => {
@@ -211,6 +212,7 @@ impl Client {
                 );
                 self.begin_flood_request();
                 self.topology.clear();
+                thread::sleep(Duration::from_millis(100));
             }
 
             NackType::Dropped => {
