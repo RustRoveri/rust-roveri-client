@@ -77,7 +77,7 @@ impl Browser {
         };
 
         let Ok(id) = id.parse::<u8>() else {
-            return BrowserState::Error(format!("<NodeId> {} is not between the u8 range", id));
+            return BrowserState::Error(format!("<NodeId> {} is not a <NodeId>", id));
         };
 
         let Ok(address) = to_allocvec(address) else {
@@ -158,21 +158,20 @@ impl App for Browser {
                     ContentResponse::Content(address, content_type, content) => {
                         match content_type {
                             ContentType::Text => {
-                    println!("CIAOOOOOOOOOOOOOOOOOOO");
+                                println!("CIAOOOOOOOOOOOOOOOOOOO");
                                 // Parse text file
-                                let re = Regex::new(r"\[\d+/\S+\]").unwrap();
+                                let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
                                 let haystack = String::from_utf8(content.to_vec()).unwrap();
                                 let mut text_start = 0;
                                 ui.horizontal_wrapped(|ui| {
-                                    for needle in re.find_iter(&haystack) {
-                                        ui.label(&haystack[text_start..needle.start()]);
-                                        if ui.link(needle.as_str()).clicked() {
-                                            self.query = query(*server, address);
-                                            self.message_sender
-                                                .send((*server, address.as_bytes().to_vec()));
-                                            next_state = Some(BrowserState::Loading);
+                                    for caps in re.captures_iter(&haystack) {
+                                        if let Some(needle) = caps.get(1) {
+                                            ui.label(&haystack[text_start..needle.start() - 1]);
+                                            if ui.link(needle.as_str()).clicked() {
+                                                self.query = needle.as_str().to_string();
+                                            }
+                                            text_start = needle.end() + 1;
                                         }
-                                        text_start = needle.end();
                                     }
                                 });
                             }

@@ -48,7 +48,8 @@ fn main() {
         let text = "
 This is an example text in RRML, the complete documentation
 is available at [12/docs.rrml], and some examples are available
-at [13/examples.rrml].";
+at [13/examples.rrml]. Other pages are reachable by exploring
+the network.";
         message_receiver_tx.send((
             SERVER_ID,
             to_allocvec(&ContentResponse::Content("file.txt".to_string(), ContentType::Text, text.as_bytes().to_vec())).unwrap(),
