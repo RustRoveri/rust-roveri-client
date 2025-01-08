@@ -1,31 +1,14 @@
-use crate::browser::egui::CentralPanel;
-use crate::browser::egui::Color32;
-use crate::browser::egui::Image;
 use crate::browser::egui::Key;
-use crate::browser::egui::Label;
-use crate::browser::egui::Pos2;
-use crate::browser::egui::RichText;
-use crate::browser::egui::TextureHandle;
-use crossbeam_channel::{select_biased, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use eframe::App;
 use image::GenericImageView;
-use image::ImageReader;
-use log::info;
 use postcard::{from_bytes, to_allocvec};
 use queues::CircularBuffer;
 use queues::IsQueue;
 use regex::Regex;
-use rust_roveri_api::ClientCommand;
-use rust_roveri_api::ContentId;
-use rust_roveri_api::ContentRequest;
-use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
-use rust_roveri_api::ServerType;
-use rust_roveri_api::{ContentName, FloodId, FragmentId, GuiMessage, SessionId};
-use std::collections::hash_map::Entry;
-use std::collections::BTreeSet;
-use std::collections::HashMap;
+use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::thread;
 use std::time::Duration;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -33,6 +16,7 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
+use rust_roveri_api::ContentResponse;
 
 use crate::undo_stack::UndoStack;
 
@@ -92,7 +76,7 @@ impl Browser {
             ));
         };
 
-        let Ok(id) = id.parse::<u8>() else {
+        let Ok(id) = id.parse::<NodeId>() else {
             return BrowserState::Error(ErrorPage::new(format!("{} is not a <NodeId>", id)));
         };
 
