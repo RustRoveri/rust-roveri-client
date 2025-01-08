@@ -252,7 +252,7 @@ impl ErrorPage {
     fn ui(&self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Error");
-            ui.label(self.message.clone());
+            ui.label(&self.message);
         });
     }
 }
