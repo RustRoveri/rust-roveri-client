@@ -36,6 +36,7 @@ type Query = String;
 #[derive(Clone)]
 enum BrowserEvent {
     Visit(Query),
+    UndoStack(Query),
     SetState(BrowserState),
 }
 
@@ -164,9 +165,8 @@ impl App for Browser {
 
                 ui.text_edit_singleline(&mut self.query);
                 if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
-                    let state = self.send_request();
-                    self.events.add(BrowserEvent::SetState(state));
-                    self.undo_stack.push(self.query.clone());
+                    self.events.add(BrowserEvent::Visit(self.query.clone()));
+                    self.events.add(BrowserEvent::UndoStack(self.query.clone()));
                 }
             });
         });
@@ -194,12 +194,15 @@ impl App for Browser {
             self.events.add(BrowserEvent::SetState(state));
         }
 
-        // Apply changes
+        // Apply events
         while let Ok(event) = self.events.remove() {
             match event {
                 BrowserEvent::Visit(query) => {
                     self.query = query;
                     self.state = self.send_request();
+                }
+                BrowserEvent::UndoStack(query) => {
+                    self.undo_stack.push(query);
                 }
                 BrowserEvent::SetState(state) => {
                     self.state = state;
@@ -272,7 +275,9 @@ impl ListPage {
         egui::CentralPanel::default().show(ctx, |ui| {
             for name in self.names.iter() {
                 if ui.link(name).clicked() {
-                    events.add(BrowserEvent::Visit(query(self.server, name)));
+                    let query = query(self.server, name);
+                    events.add(BrowserEvent::Visit(query.clone()));
+                    events.add(BrowserEvent::UndoStack(query));
                 }
             }
         });
@@ -312,6 +317,7 @@ impl TextPage {
                         Token::Link(link) => {
                             if ui.link(link).clicked() {
                                 events.add(BrowserEvent::Visit(link.clone()));
+                                events.add(BrowserEvent::UndoStack(link.clone()));
                             }
                         }
                     };

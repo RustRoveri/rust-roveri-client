@@ -1,6 +1,6 @@
 type Query = String;
 
-#[derive(Clone)]
+#[derive(Debug)]
 pub struct UndoStack {
     stack: Vec<Query>,
     index: usize,
