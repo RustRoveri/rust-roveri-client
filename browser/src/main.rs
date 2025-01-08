@@ -31,31 +31,31 @@ fn main() {
     let (message_receiver_tx, message_receiver_rx) = unbounded();
     let browser = Browser::new(message_sender_tx, message_receiver_rx);
 
+    //// Simulate browser receiving ContentResponse from Client
+    //const SERVER_ID: u8 = 72;
+    //thread::spawn(move || {
+    //    message_receiver_tx.send((
+    //        SERVER_ID,
+    //        to_allocvec(&ContentResponse::Content(
+    //            "file.png".to_string(),
+    //            ContentType::Image,
+    //            ROOVERI_LOGO.to_vec(),
+    //        )).unwrap(),
+    //    ));
+    //});
+
     // Simulate browser receiving ContentResponse from Client
     const SERVER_ID: u8 = 72;
     thread::spawn(move || {
+        let text = "This is an example text in RRML, the complete documentation
+is available at [12/docs.rrml], and some examples are available
+at [13/examples.rrml]. Other pages are reachable by exploring
+the network.";
         message_receiver_tx.send((
-            SERVER_ID,
-            to_allocvec(&ContentResponse::Content(
-                "file.png".to_string(),
-                ContentType::Image,
-                ROOVERI_LOGO.to_vec(),
-            )).unwrap(),
+                SERVER_ID,
+                to_allocvec(&ContentResponse::Content("file.txt".to_string(), ContentType::Text, text.as_bytes().to_vec())).unwrap(),
         ));
     });
-
-//    // Simulate browser receiving ContentResponse from Client
-//    const SERVER_ID: u8 = 72;
-//    thread::spawn(move || {
-//        let text = "This is an example text in RRML, the complete documentation
-//is available at [12/docs.rrml], and some examples are available
-//at [13/examples.rrml]. Other pages are reachable by exploring
-//the network.";
-//        message_receiver_tx.send((
-//                SERVER_ID,
-//                to_allocvec(&ContentResponse::Content("file.txt".to_string(), ContentType::Text, text.as_bytes().to_vec())).unwrap(),
-//        ));
-//    });
 
     //thread::spawn(move || {
     eframe::run_native("Browser", options, Box::new(|cc| Ok(Box::new(browser))));

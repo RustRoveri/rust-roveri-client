@@ -34,6 +34,8 @@ use wg_2024::packet::{
     FRAGMENT_DSIZE,
 };
 
+use crate::undo_stack::UndoStack;
+
 #[derive(Clone)]
 enum BrowserState {
     Idle(IdlePage),
@@ -61,6 +63,7 @@ pub struct Browser {
     query: Query,
     state: BrowserState,
     events: BrowserEvents,
+    undo_stack: UndoStack,
 }
 
 const BUFFER_LEN: usize = 1024;
@@ -73,10 +76,15 @@ impl Browser {
             query: String::new(),
             state: BrowserState::Idle(IdlePage::new()),
             events: CircularBuffer::new(BUFFER_LEN),
+            undo_stack: UndoStack::new(),
         }
     }
 
     fn send_request(&mut self) -> BrowserState {
+        if self.query.is_empty() {
+            return BrowserState::Idle(IdlePage::new());
+        }
+
         let Some((id, address)) = self.query.split_once('/') else {
             return BrowserState::Error(ErrorPage::new(
                 "Malformed address, the address should be formatted like this <NodeId>/<ContentName>"
@@ -158,12 +166,23 @@ impl App for Browser {
         // Draw search bar
         egui::TopBottomPanel::top("Search bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Prev").clicked() {}
-                if ui.button("Next").clicked() {}
+                if ui.button("Prev").clicked() {
+                    if let Some(query) = self.undo_stack.prev() {
+                        self.events.add(BrowserEvent::Visit(query));
+                    }
+                }
+
+                if ui.button("Next").clicked() {
+                    if let Some(query) = self.undo_stack.next() {
+                        self.events.add(BrowserEvent::Visit(query));
+                    }
+                }
+
                 ui.text_edit_singleline(&mut self.query);
                 if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
                     let state = self.send_request();
                     self.events.add(BrowserEvent::SetState(state));
+                    self.undo_stack.push(self.query.clone());
                 }
             });
         });
@@ -176,7 +195,13 @@ impl App for Browser {
             BrowserState::List(page) => page.ui(&mut self.events, ctx),
             BrowserState::TextContent(page) => page.ui(&mut self.events, ctx),
             BrowserState::ImageContent(page) => page.ui(&mut self.events, ctx),
-            BrowserState::AudioContent(page) => todo!(),
+            _ => {
+                self.events
+                    .add(BrowserEvent::SetState(BrowserState::Error(ErrorPage::new(
+                        "The content that is trying to be displayed is not yet supported"
+                            .to_string(),
+                    ))));
+            }
         };
 
         // Try to read messages (add state to queue to maintain the same order)
