@@ -4,12 +4,11 @@ use eframe::egui;
 use eframe::App;
 use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
-use queues::CircularBuffer;
-use queues::IsQueue;
 use regex::Regex;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
+use std::collections::VecDeque;
 use std::thread;
 use std::time::Duration;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -20,33 +19,21 @@ use wg_2024::packet::{
 
 use crate::undo_stack::UndoStack;
 
-#[derive(Clone)]
-enum BrowserState {
-    Idle(IdlePage),
-    Loading(LoadingPage),
-    Error(ErrorPage),
-    List(ListPage),
-    TextContent(TextPage),
-    ImageContent(ImagePage),
-    AudioContent(AudioPage),
-}
-
 type Query = String;
 
-#[derive(Clone)]
 enum BrowserEvent {
     Visit(Query),
     UndoStack(Query),
-    SetState(BrowserState),
+    SetPage(Box<dyn BrowserPage>),
 }
 
-type BrowserEvents = CircularBuffer<BrowserEvent>;
+type BrowserEvents = VecDeque<BrowserEvent>;
 
 pub struct Browser {
     message_sender: Sender<GuiMessage>,
     message_receiver: Receiver<GuiMessage>,
     query: Query,
-    state: BrowserState,
+    page: Box<dyn BrowserPage>,
     events: BrowserEvents,
     undo_stack: UndoStack,
 }
@@ -59,56 +46,55 @@ impl Browser {
             message_sender,
             message_receiver,
             query: String::new(),
-            state: BrowserState::Idle(IdlePage::new()),
-            events: CircularBuffer::new(BUFFER_LEN),
+            page: IdlePage::new(),
+            events: VecDeque::new(),
             undo_stack: UndoStack::new(),
         }
     }
 
-    fn send_request(&mut self) -> BrowserState {
+    fn send_request(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
-            return BrowserState::Idle(IdlePage::new());
+            return IdlePage::new();
         }
 
         let Some((id, address)) = self.query.split_once('/') else {
-            return BrowserState::Error(ErrorPage::new(
+            return ErrorPage::new(
                 "Malformed address, the address should be formatted like this <NodeId>/<ContentName>"
                 .to_string(),
-            ));
+            );
         };
 
         let Ok(id) = id.parse::<NodeId>() else {
-            return BrowserState::Error(ErrorPage::new(format!("{} is not a <NodeId>", id)));
+            return ErrorPage::new(format!("{} is not a <NodeId>", id));
         };
 
         let Ok(address) = to_allocvec(address) else {
-            return BrowserState::Error(ErrorPage::new(
-                "Could not serialize the specified <ContentName>".to_string(),
-            ));
+            return ErrorPage::new("Could not serialize the specified <ContentName>".to_string());
         };
 
         self.message_sender.send((id, address));
-        BrowserState::Loading(LoadingPage::new())
+        LoadingPage::new()
     }
 
-    fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> BrowserState {
+    fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(response) = from_bytes::<ContentResponse>(&response) {
             match response {
-                ContentResponse::List(names) => BrowserState::List(ListPage::new(server, names)),
+                ContentResponse::List(names) => ListPage::new(server, names),
                 ContentResponse::Content(name, content_type, bytes) => match content_type {
                     ContentType::Text => self.handle_text_response(server, name, bytes),
                     ContentType::Image => self.handle_image_response(name, bytes),
                     ContentType::Audio => self.handle_audio_response(name, bytes),
                 },
                 ContentResponse::ContentNotFound(name) => {
-                    BrowserState::Error(ErrorPage::new(format!("Content {} not found", name)))
+                    ErrorPage::new(format!("Content {} not found", name))
                 }
+                ContentResponse::InternalServerError(message) => ErrorPage::new(message),
             }
         } else {
-            BrowserState::Error(ErrorPage::new(format!(
+            ErrorPage::new(format!(
                 "Malformed response received by <NodeId> {}",
                 server
-            )))
+            ))
         }
     }
 
@@ -117,7 +103,7 @@ impl Browser {
         server: NodeId,
         name: ContentName,
         bytes: Vec<u8>,
-    ) -> BrowserState {
+    ) -> Box<dyn BrowserPage> {
         let text = String::from_utf8(bytes.to_vec()).unwrap();
         let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
         let mut tokens = Vec::new();
@@ -130,18 +116,18 @@ impl Browser {
             }
         }
         tokens.push(Token::Text(text[start..].to_string()));
-        BrowserState::TextContent(TextPage::new(server, name, tokens))
+        TextPage::new(server, name, tokens)
     }
 
-    fn handle_image_response(&self, name: ContentName, bytes: Vec<u8>) -> BrowserState {
+    fn handle_image_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         let image = image::load_from_memory(&bytes).unwrap();
         let size = [image.width() as usize, image.height() as usize];
         let pixels = image.to_rgba8().into_raw();
         let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-        BrowserState::ImageContent(ImagePage::new(name, color_image))
+        ImagePage::new(name, color_image)
     }
 
-    fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> BrowserState {
+    fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         todo!()
     }
 }
@@ -153,73 +139,68 @@ impl App for Browser {
             ui.horizontal(|ui| {
                 if ui.button("Prev").clicked() {
                     if let Some(query) = self.undo_stack.prev() {
-                        self.events.add(BrowserEvent::Visit(query));
+                        self.events.push_back(BrowserEvent::Visit(query));
                     }
                 }
 
                 if ui.button("Next").clicked() {
                     if let Some(query) = self.undo_stack.next() {
-                        self.events.add(BrowserEvent::Visit(query));
+                        self.events.push_back(BrowserEvent::Visit(query));
                     }
                 }
 
                 ui.text_edit_singleline(&mut self.query);
                 if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
-                    self.events.add(BrowserEvent::Visit(self.query.clone()));
-                    self.events.add(BrowserEvent::UndoStack(self.query.clone()));
+                    self.events
+                        .push_back(BrowserEvent::Visit(self.query.clone()));
+                    self.events
+                        .push_back(BrowserEvent::UndoStack(self.query.clone()));
                 }
             });
         });
 
-        // Draw main page
-        match &mut self.state {
-            BrowserState::Idle(page) => page.ui(&mut self.events, ctx),
-            BrowserState::Loading(page) => page.ui(&mut self.events, ctx),
-            BrowserState::Error(page) => page.ui(&mut self.events, ctx),
-            BrowserState::List(page) => page.ui(&mut self.events, ctx),
-            BrowserState::TextContent(page) => page.ui(&mut self.events, ctx),
-            BrowserState::ImageContent(page) => page.ui(&mut self.events, ctx),
-            BrowserState::AudioContent(_) => {
-                self.events
-                    .add(BrowserEvent::SetState(BrowserState::Error(ErrorPage::new(
-                        "Audio content is not yet supported".to_string(),
-                    ))));
-            }
-        };
+        // Use dynamic dispatch to show ui
+        self.page.ui(&mut self.events, ctx);
 
         // Try to read messages (add state to queue to maintain the same order)
         if let Ok((server, response)) = self.message_receiver.try_recv() {
-            let state = self.handle_response(server, response);
-            self.events.add(BrowserEvent::SetState(state));
+            let page = self.handle_response(server, response);
+            self.events.push_back(BrowserEvent::SetPage(page));
         }
 
         // Handle events
-        while let Ok(event) = self.events.remove() {
+        while let Some(event) = self.events.pop_front() {
             match event {
                 BrowserEvent::Visit(query) => {
                     self.query = query;
-                    self.state = self.send_request();
+                    self.page = self.send_request();
                 }
                 BrowserEvent::UndoStack(query) => {
                     self.undo_stack.push(query);
                 }
-                BrowserEvent::SetState(state) => {
-                    self.state = state;
+                BrowserEvent::SetPage(page) => {
+                    self.page = page;
                 }
             }
         }
     }
 }
 
+trait BrowserPage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context);
+}
+
 #[derive(Clone)]
 struct IdlePage {}
 
 impl IdlePage {
-    fn new() -> Self {
-        Self {}
+    fn new() -> Box<dyn BrowserPage> {
+        Box::new(IdlePage {})
     }
+}
 
-    fn ui(&self, events: &mut BrowserEvents, ctx: &egui::Context) {
+impl BrowserPage for IdlePage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Welcome");
         });
@@ -230,11 +211,13 @@ impl IdlePage {
 struct LoadingPage {}
 
 impl LoadingPage {
-    fn new() -> Self {
-        Self {}
+    fn new() -> Box<dyn BrowserPage> {
+        Box::new(LoadingPage {})
     }
+}
 
-    fn ui(&self, events: &mut BrowserEvents, ctx: &egui::Context) {
+impl BrowserPage for LoadingPage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.spinner();
         });
@@ -247,11 +230,13 @@ struct ErrorPage {
 }
 
 impl ErrorPage {
-    fn new(message: String) -> Self {
-        Self { message }
+    fn new(message: String) -> Box<dyn BrowserPage> {
+        Box::new(ErrorPage { message })
     }
+}
 
-    fn ui(&self, events: &mut BrowserEvents, ctx: &egui::Context) {
+impl BrowserPage for ErrorPage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Error");
             ui.label(&self.message);
@@ -266,17 +251,19 @@ struct ListPage {
 }
 
 impl ListPage {
-    fn new(server: NodeId, names: Vec<ContentName>) -> Self {
-        Self { server, names }
+    fn new(server: NodeId, names: Vec<ContentName>) -> Box<dyn BrowserPage> {
+        Box::new(ListPage { server, names })
     }
+}
 
-    fn ui(&self, events: &mut BrowserEvents, ctx: &egui::Context) {
+impl BrowserPage for ListPage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             for name in self.names.iter() {
                 if ui.link(name).clicked() {
                     let query = query(self.server, name);
-                    events.add(BrowserEvent::Visit(query.clone()));
-                    events.add(BrowserEvent::UndoStack(query));
+                    events.push_back(BrowserEvent::Visit(query.clone()));
+                    events.push_back(BrowserEvent::UndoStack(query));
                 }
             }
         });
@@ -290,22 +277,24 @@ struct TextPage {
     tokens: Vec<Token>,
 }
 
+impl TextPage {
+    fn new(server: NodeId, name: ContentName, tokens: Vec<Token>) -> Box<dyn BrowserPage> {
+        Box::new(TextPage {
+            server,
+            name,
+            tokens,
+        })
+    }
+}
+
 #[derive(Clone)]
 enum Token {
     Text(String),
     Link(String),
 }
 
-impl TextPage {
-    fn new(server: NodeId, name: ContentName, tokens: Vec<Token>) -> Self {
-        Self {
-            server,
-            name,
-            tokens,
-        }
-    }
-
-    fn ui(&self, events: &mut BrowserEvents, ctx: &egui::Context) {
+impl BrowserPage for TextPage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 self.tokens.iter().for_each(|token| {
@@ -315,8 +304,8 @@ impl TextPage {
                         }
                         Token::Link(link) => {
                             if ui.link(link).clicked() {
-                                events.add(BrowserEvent::Visit(link.clone()));
-                                events.add(BrowserEvent::UndoStack(link.clone()));
+                                events.push_back(BrowserEvent::Visit(link.clone()));
+                                events.push_back(BrowserEvent::UndoStack(link.clone()));
                             }
                         }
                     };
@@ -334,14 +323,16 @@ struct ImagePage {
 }
 
 impl ImagePage {
-    fn new(name: ContentName, image: egui::ColorImage) -> Self {
-        Self {
+    fn new(name: ContentName, image: egui::ColorImage) -> Box<dyn BrowserPage> {
+        Box::new(ImagePage {
             name,
             image,
             texture: None,
-        }
+        })
     }
+}
 
+impl BrowserPage for ImagePage {
     fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         if self.texture.is_none() {
             self.texture = Some(ctx.load_texture(
@@ -362,6 +353,20 @@ impl ImagePage {
 #[derive(Clone)]
 struct AudioPage {
     server: NodeId,
+}
+
+impl AudioPage {
+    fn new(server: NodeId) -> Box<dyn BrowserPage> {
+        Box::new(AudioPage { server })
+    }
+}
+
+impl BrowserPage for AudioPage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Audio page not yet implemented");
+        });
+    }
 }
 
 fn query(server: NodeId, address: &ContentName) -> Query {
