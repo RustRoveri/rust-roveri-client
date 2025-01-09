@@ -1,6 +1,7 @@
 use crate::chat::egui::Key;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
+use eframe::egui::Widget;
 use eframe::App;
 use postcard::{from_bytes, to_allocvec};
 use rust_roveri_api::ChatRequest;
@@ -47,12 +48,8 @@ impl Chat {
         Self {
             message_sender,
             message_receiver,
-            page: LoginPage::new(),
-            //page: MessagesPage::new(
-            //    0,
-            //    "giovanni".to_string(),
-            //    "marco".to_string(),
-            //),
+            //page: LoginPage::new(),
+            page: MessagesPage::new(0, "giovanni".to_string(), "marco".to_string()),
             events: VecDeque::new(),
             error: String::new(),
             error_show: false,
@@ -110,8 +107,8 @@ impl Chat {
                     self.events.push_back(ChatEvent::SetPage(LoginPage::new()));
                 }
 
-                ChatResponse::Message(_username, message) => {
-                    self.page.receive_message(message);
+                ChatResponse::Message(username, message) => {
+                    self.page.receive_message(username, message);
                 }
 
                 ChatResponse::MessageFailure(message) => {
@@ -196,7 +193,7 @@ trait ChatPage {
         log::info!("Ignoring client list")
     }
 
-    fn receive_message(&mut self, content: String) {
+    fn receive_message(&mut self, sender: UserName, content: String) {
         // If you are not in the MessagesPage you should ignore messages
         log::info!("Ignoring message")
     }
@@ -477,10 +474,20 @@ impl ChatPage for MessagesPage {
 
         egui::TopBottomPanel::bottom("Message").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.message);
-                let send = ui.button("Send");
+                // Create button
+                let submit = egui::Button::new("Submit").ui(ui);
+
+                // Create message bar
+                let text_edit_id = egui::Id::new("message_bar");
+                let text_edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.message)
+                        .id(text_edit_id)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+
                 if self.message.len() > 0
-                    && (ctx.input(|i| i.key_pressed(Key::Enter)) || send.clicked())
+                    && (ctx.input(|i| i.key_pressed(Key::Enter)) || submit.clicked())
                 {
                     events.push_back(ChatEvent::SendMessage(
                         self.server,
@@ -496,7 +503,11 @@ impl ChatPage for MessagesPage {
         });
     }
 
-    fn receive_message(&mut self, content: String) {
-        self.messages.push(Message { me: false, content });
+    fn receive_message(&mut self, sender: UserName, content: String) {
+        if sender == self.dst {
+            self.messages.push(Message { me: false, content });
+        } else {
+            log::info!("Received message from sender {}, ignoring", sender);
+        }
     }
 }

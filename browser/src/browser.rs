@@ -128,7 +128,7 @@ impl Browser {
     }
 
     fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
-        todo!()
+        ErrorPage::new("Audio is not yet supported".to_string())
     }
 }
 
@@ -137,19 +137,26 @@ impl App for Browser {
         // Draw search bar
         egui::TopBottomPanel::top("Search bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
+                // Go to previous page
                 if ui.button("Prev").clicked() {
                     if let Some(query) = self.undo_stack.prev() {
                         self.events.push_back(BrowserEvent::Visit(query));
                     }
                 }
 
+                // Go to next page
                 if ui.button("Next").clicked() {
                     if let Some(query) = self.undo_stack.next() {
                         self.events.push_back(BrowserEvent::Visit(query));
                     }
                 }
 
-                ui.text_edit_singleline(&mut self.query);
+                // Search bar
+                let text_edit_id = egui::Id::new("search_bar");
+                ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
+                ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+
+                // Search button
                 if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
                     self.events
                         .push_back(BrowserEvent::Visit(self.query.clone()));
@@ -159,7 +166,7 @@ impl App for Browser {
             });
         });
 
-        // Use dynamic dispatch to show ui
+        // Use dynamic dispatch to show page
         self.page.ui(&mut self.events, ctx);
 
         // Try to read messages (add state to queue to maintain the same order)
