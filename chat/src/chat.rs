@@ -2,11 +2,7 @@ use crate::chat::egui::Key;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use eframe::App;
-use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
-use queues::CircularBuffer;
-use queues::IsQueue;
-use regex::Regex;
 use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
 use rust_roveri_api::ContentResponse;
@@ -14,6 +10,7 @@ use rust_roveri_api::ContentType;
 use rust_roveri_api::Password;
 use rust_roveri_api::UserName;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
+use std::collections::VecDeque;
 use std::thread;
 use std::time::Duration;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -22,30 +19,21 @@ use wg_2024::packet::{
     FRAGMENT_DSIZE,
 };
 
-#[derive(Clone)]
-enum ChatState {
-    Signup(SignupPage),
-    Login(LoginPage),
-    Clients(ClientsPage),
-    Chat(ChatPage),
-}
-
-#[derive(Clone)]
 enum ChatEvent {
-    SetState(ChatState),
+    SetPage(Box<dyn ChatPage>),
     Signup(NodeId, UserName, Password),
     Login(NodeId, UserName, Password),
     SendMessage(NodeId, UserName, String),
     Error(String),
 }
 
-type ChatEvents = CircularBuffer<ChatEvent>;
+type ChatEvents = VecDeque<ChatEvent>;
 
 pub struct Chat {
     message_sender: Sender<GuiMessage>,
     message_receiver: Receiver<GuiMessage>,
     events: ChatEvents,
-    state: ChatState,
+    page: Box<dyn ChatPage>,
 
     // Error message
     error: String,
@@ -59,13 +47,13 @@ impl Chat {
         Self {
             message_sender,
             message_receiver,
-            state: ChatState::Login(LoginPage::default()),
-            //state: ChatState::Chat(ChatPage::new(
+            page: LoginPage::new(),
+            //page: MessagesPage::new(
             //    0,
             //    "giovanni".to_string(),
             //    "marco".to_string(),
-            //)),
-            events: CircularBuffer::new(BUFFER_LEN),
+            //),
+            events: VecDeque::new(),
             error: String::new(),
             error_show: false,
         }
@@ -75,7 +63,8 @@ impl Chat {
         if let Ok(bytes) = to_allocvec(&ChatRequest::Register(username, password)) {
             self.message_sender.send((server, bytes));
         } else {
-            self.events.add(ChatEvent::Error("Unexpected".to_string()));
+            self.events
+                .push_back(ChatEvent::Error("Unexpected".to_string()));
         }
     }
 
@@ -83,65 +72,58 @@ impl Chat {
         if let Ok(bytes) = to_allocvec(&ChatRequest::Login(username, password)) {
             self.message_sender.send((server, bytes));
         } else {
-            self.events.add(ChatEvent::Error("Unexpected".to_string()));
+            self.events
+                .push_back(ChatEvent::Error("Unexpected".to_string()));
         }
     }
 
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) {
         if let Ok(response) = from_bytes::<ChatResponse>(&response) {
             match response {
-                ChatResponse::ClientList(username, clients) => match &mut self.state {
-                    ChatState::Clients(page) => page.set_clients(clients),
-                    _ => {
-                        self.events
-                            .add(ChatEvent::SetState(ChatState::Clients(ClientsPage::new(
-                                server, username, clients,
-                            ))));
-                    }
-                },
+                ChatResponse::ClientList(username, clients) => {
+                    self.page
+                        .receive_clients(&mut self.events, server, username, clients);
+                }
 
                 ChatResponse::RegisterFailure(username) => {
-                    self.events.add(ChatEvent::Error(format!(
+                    self.events.push_back(ChatEvent::Error(format!(
                         "Could not sign up with user {}",
                         username
                     )));
                 }
 
                 ChatResponse::LoginFailure(username) => {
-                    self.events.add(ChatEvent::Error(format!(
+                    self.events.push_back(ChatEvent::Error(format!(
                         "Could not log in with user {}",
                         username
                     )));
                 }
 
                 ChatResponse::LogoutFailure(username) => {
-                    self.events.add(ChatEvent::Error(format!(
+                    self.events.push_back(ChatEvent::Error(format!(
                         "Could not log out with user {}",
                         username
                     )));
                 }
 
                 ChatResponse::LogoutSuccess(username) => {
-                    self.events
-                        .add(ChatEvent::SetState(ChatState::Login(LoginPage::default())));
+                    self.events.push_back(ChatEvent::SetPage(LoginPage::new()));
                 }
 
                 ChatResponse::Message(_username, message) => {
-                    if let ChatState::Chat(page) = &mut self.state {
-                        page.receive_message(message);
-                    }
+                    self.page.receive_message(message);
                 }
 
                 ChatResponse::MessageFailure(message) => {
-                    self.events.add(ChatEvent::Error(message));
+                    self.events.push_back(ChatEvent::Error(message));
                 }
 
                 ChatResponse::InternalServerError(message) => {
-                    self.events.add(ChatEvent::Error(message));
+                    self.events.push_back(ChatEvent::Error(message));
                 }
             }
         } else {
-            self.events.add(ChatEvent::Error(format!(
+            self.events.push_back(ChatEvent::Error(format!(
                 "Malformed response received by <NodeId> {}",
                 server
             )));
@@ -151,13 +133,8 @@ impl Chat {
 
 impl App for Chat {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Draw page
-        match &mut self.state {
-            ChatState::Signup(page) => page.ui(&mut self.events, ctx),
-            ChatState::Login(page) => page.ui(&mut self.events, ctx),
-            ChatState::Clients(page) => page.ui(&mut self.events, ctx),
-            ChatState::Chat(page) => page.ui(&mut self.events, ctx),
-        }
+        // Use dynamic dispatch do draw page
+        self.page.ui(&mut self.events, ctx);
 
         // Draw alert
         if self.error_show {
@@ -174,7 +151,7 @@ impl App for Chat {
         }
 
         // Handle events
-        while let Ok(event) = self.events.remove() {
+        while let Some(event) = self.events.pop_front() {
             match event {
                 ChatEvent::Signup(server, username, password) => {
                     self.send_register_request(server, username, password);
@@ -192,8 +169,8 @@ impl App for Chat {
                     self.error = message;
                     self.error_show = true;
                 }
-                ChatEvent::SetState(state) => {
-                    self.state = state;
+                ChatEvent::SetPage(page) => {
+                    self.page = page;
                 }
             }
         }
@@ -201,6 +178,23 @@ impl App for Chat {
         if let Ok((server, response)) = self.message_receiver.try_recv() {
             self.handle_response(server, response);
         }
+    }
+}
+
+trait ChatPage {
+    fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context);
+    fn receive_clients(
+        &mut self,
+        events: &mut ChatEvents,
+        server: NodeId,
+        username: UserName,
+        clients: Vec<UserName>,
+    ) {
+        // If you are not in the SignupPage, LoginPage or the ClientsPage
+        // you should ignore the client list being updated
+    }
+    fn receive_message(&mut self, content: String) {
+        // If you are not in the MessagesPage you should ignore messages
     }
 }
 
@@ -213,15 +207,17 @@ struct SignupPage {
 }
 
 impl SignupPage {
-    fn new() -> Self {
-        Self {
+    fn new() -> Box<dyn ChatPage> {
+        Box::new(Self {
             server: String::new(),
             username: String::new(),
             password: String::new(),
             loading: false,
-        }
+        })
     }
+}
 
+impl ChatPage for SignupPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Sign up to a chat server");
@@ -243,14 +239,14 @@ impl SignupPage {
 
             if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Sign up").clicked() {
                 if let Ok(server) = self.server.parse::<NodeId>() {
-                    events.add(ChatEvent::Signup(
+                    events.push_back(ChatEvent::Signup(
                         server,
                         self.username.clone(),
                         self.password.clone(),
                     ));
                     self.loading = true;
                 } else {
-                    events.add(ChatEvent::Error(format!(
+                    events.push_back(ChatEvent::Error(format!(
                         "{} is not a <NodeId>",
                         self.server
                     )));
@@ -258,7 +254,7 @@ impl SignupPage {
             }
 
             if ui.link("Or log in").clicked() {
-                events.add(ChatEvent::SetState(ChatState::Login(LoginPage::new())));
+                events.push_back(ChatEvent::SetPage(LoginPage::new()));
             }
 
             if self.loading {
@@ -266,9 +262,20 @@ impl SignupPage {
             }
         });
     }
+
+    fn receive_clients(
+        &mut self,
+        events: &mut ChatEvents,
+        server: NodeId,
+        username: UserName,
+        clients: Vec<UserName>,
+    ) {
+        events.push_back(ChatEvent::SetPage(ClientsPage::new(
+            server, username, clients,
+        )));
+    }
 }
 
-#[derive(Clone, Default)]
 struct LoginPage {
     server: String,
     username: String,
@@ -277,15 +284,17 @@ struct LoginPage {
 }
 
 impl LoginPage {
-    fn new() -> Self {
-        Self {
+    fn new() -> Box<dyn ChatPage> {
+        Box::new(Self {
             server: String::new(),
             username: String::new(),
             password: String::new(),
             loading: false,
-        }
+        })
     }
+}
 
+impl ChatPage for LoginPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Log into a chat server");
@@ -307,14 +316,14 @@ impl LoginPage {
 
             if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Login").clicked() {
                 if let Ok(server) = self.server.parse::<NodeId>() {
-                    events.add(ChatEvent::Login(
+                    events.push_back(ChatEvent::Login(
                         server,
                         self.username.clone(),
                         self.password.clone(),
                     ));
                     self.loading = true;
                 } else {
-                    events.add(ChatEvent::Error(format!(
+                    events.push_back(ChatEvent::Error(format!(
                         "{} is not a <NodeId>",
                         self.server
                     )));
@@ -322,13 +331,25 @@ impl LoginPage {
             }
 
             if ui.link("Or sign up").clicked() {
-                events.add(ChatEvent::SetState(ChatState::Signup(SignupPage::new())));
+                events.push_back(ChatEvent::SetPage(SignupPage::new()));
             }
 
             if self.loading {
                 ui.spinner();
             }
         });
+    }
+
+    fn receive_clients(
+        &mut self,
+        events: &mut ChatEvents,
+        server: NodeId,
+        username: UserName,
+        clients: Vec<UserName>,
+    ) {
+        events.push_back(ChatEvent::SetPage(ClientsPage::new(
+            server, username, clients,
+        )));
     }
 }
 
@@ -340,30 +361,44 @@ struct ClientsPage {
 }
 
 impl ClientsPage {
-    fn new(server: NodeId, username: UserName, clients: Vec<UserName>) -> Self {
-        Self {
+    fn new(server: NodeId, username: UserName, clients: Vec<UserName>) -> Box<dyn ChatPage> {
+        Box::new(Self {
             server,
             username,
             clients,
-        }
+        })
     }
 
+    fn set_clients(&mut self, clients: Vec<UserName>) {
+        self.clients = clients;
+    }
+}
+
+impl ChatPage for ClientsPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading(format!("Client list for server {}", self.server));
             for client in self.clients.iter() {
                 if ui.link(client).clicked() {
-                    events.add(ChatEvent::SetState(ChatState::Chat(ChatPage::new(
+                    events.push_back(ChatEvent::SetPage(MessagesPage::new(
                         self.server,
                         self.username.clone(),
                         client.clone(),
-                    ))));
+                    )));
                 }
             }
         });
     }
 
-    fn set_clients(&mut self, clients: Vec<UserName>) {
+    fn receive_clients(
+        &mut self,
+        _: &mut ChatEvents,
+        server: NodeId,
+        username: UserName,
+        clients: Vec<UserName>,
+    ) {
+        self.server = server;
+        self.username = username;
         self.clients = clients;
     }
 }
@@ -374,8 +409,7 @@ struct Message {
     content: String,
 }
 
-#[derive(Clone)]
-struct ChatPage {
+struct MessagesPage {
     server: NodeId,
     src: UserName,
     dst: UserName,
@@ -383,17 +417,23 @@ struct ChatPage {
     message: String,
 }
 
-impl ChatPage {
-    fn new(server: NodeId, src: UserName, dst: UserName) -> Self {
-        Self {
+impl MessagesPage {
+    fn new(server: NodeId, src: UserName, dst: UserName) -> Box<dyn ChatPage> {
+        Box::new(Self {
             server,
             src,
             dst,
             messages: Vec::new(),
             message: String::new(),
-        }
+        })
     }
 
+    fn send_message(&mut self, content: String) {
+        self.messages.push(Message { me: true, content });
+    }
+}
+
+impl ChatPage for MessagesPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading(&self.dst);
@@ -409,7 +449,6 @@ impl ChatPage {
         });
 
         egui::TopBottomPanel::bottom("Message")
-            //.resizable(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.text_edit_singleline(&mut self.message);
@@ -417,7 +456,7 @@ impl ChatPage {
                     if self.message.len() > 0
                         && (ctx.input(|i| i.key_pressed(Key::Enter)) || send.clicked())
                     {
-                        events.add(ChatEvent::SendMessage(
+                        events.push_back(ChatEvent::SendMessage(
                             self.server,
                             self.dst.clone(),
                             self.message.clone(),
@@ -433,9 +472,5 @@ impl ChatPage {
 
     fn receive_message(&mut self, content: String) {
         self.messages.push(Message { me: false, content });
-    }
-
-    fn send_message(&mut self, content: String) {
-        self.messages.push(Message { me: true, content });
     }
 }

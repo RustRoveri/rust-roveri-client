@@ -5,8 +5,6 @@ use eframe::egui;
 use eframe::App;
 use log::info;
 use postcard::to_allocvec;
-use queues::CircularBuffer;
-use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;

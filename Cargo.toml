@@ -9,6 +9,7 @@ members = [
 [workspace.dependencies]
 crossbeam-channel = "0.5.13"
 log = "0.4.22"
+eframe = "0.30.0"
 postcard = { version = "1.1.1", features = ["alloc"] }
 rust-roveri = { git = "ssh://git@github.com/RustRoveri/rust-roveri.git" }
 rust-roveri-api = { git = "ssh://git@github.com/RustRoveri/rust-roveri-api.git" }

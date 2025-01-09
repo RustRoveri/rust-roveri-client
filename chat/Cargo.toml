@@ -8,9 +8,6 @@ crossbeam-channel.workspace = true
 wg_2024.workspace = true
 postcard.workspace = true
 rust-roveri-api.workspace = true
+eframe.workspace = true
+log.workspace = true
 client = { path = "../client" }
-queues = "1.0.2"
-eframe = "0.30.0"
-log = "0.4.22"
-image = "0.25.5"
-regex = "1.11.1"
