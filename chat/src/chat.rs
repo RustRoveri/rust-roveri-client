@@ -498,6 +498,7 @@ impl ChatPage for MessagesPage {
                         me: true,
                         content: self.message.clone(),
                     });
+                    self.message.clear();
                 }
             });
         });
