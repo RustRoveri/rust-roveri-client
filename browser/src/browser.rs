@@ -193,7 +193,7 @@ impl App for Browser {
             self.events.add(BrowserEvent::SetState(state));
         }
 
-        // Apply events
+        // Handle events
         while let Ok(event) = self.events.remove() {
             match event {
                 BrowserEvent::Visit(query) => {
