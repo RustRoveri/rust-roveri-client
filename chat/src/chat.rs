@@ -24,6 +24,7 @@ enum ChatEvent {
     SetPage(Box<dyn ChatPage>),
     Signup(NodeId, UserName, Password),
     Login(NodeId, UserName, Password),
+    Logout(NodeId, UserName),
     SendMessage(NodeId, UserName, String),
     Error(String),
 }
@@ -74,6 +75,15 @@ impl Chat {
         }
     }
 
+    fn send_logout_request(&mut self, server: NodeId, username: UserName) {
+        if let Ok(bytes) = to_allocvec(&ChatRequest::Logout(username)) {
+            self.message_sender.send((server, bytes));
+        } else {
+            self.events
+                .push_back(ChatEvent::Error("Unexpected".to_string()));
+        }
+    }
+
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) {
         if let Ok(response) = from_bytes::<ChatResponse>(&response) {
             match response {
@@ -104,7 +114,7 @@ impl Chat {
                 }
 
                 ChatResponse::LogoutSuccess(username) => {
-                    self.events.push_back(ChatEvent::SetPage(LoginPage::new()));
+                    log::info!("User logged out correctly");
                 }
 
                 ChatResponse::Message(username, message) => {
@@ -156,6 +166,9 @@ impl App for Chat {
                 ChatEvent::Login(server, username, password) => {
                     self.send_login_request(server, username, password);
                 }
+                ChatEvent::Logout(server, username) => {
+                    self.send_logout_request(server, username);
+                }
                 ChatEvent::SendMessage(server, username, message) => {
                     if let Ok(bytes) = to_allocvec(&ChatRequest::Message(username, message.clone()))
                     {
@@ -172,6 +185,7 @@ impl App for Chat {
             }
         }
 
+        // Receive message
         if let Ok((server, response)) = self.message_receiver.try_recv() {
             self.handle_response(server, response);
         }
@@ -402,6 +416,10 @@ impl ChatPage for ClientsPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading(format!("Client list for server {}", self.server));
+            if ui.button("Log out").clicked() {
+                events.push_back(ChatEvent::Logout(self.server, self.username.clone()));
+                events.push_back(ChatEvent::SetPage(LoginPage::new()));
+            }
             for client in self.clients.iter() {
                 if ui.link(client).clicked() {
                     events.push_back(ChatEvent::SetPage(MessagesPage::new(
@@ -474,7 +492,10 @@ impl ChatPage for MessagesPage {
 
         egui::TopBottomPanel::bottom("Message").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                // Create button
+                // Create logout
+                let logout = egui::Button::new("Log out").ui(ui);
+
+                // Create submit button
                 let submit = egui::Button::new("Submit").ui(ui);
 
                 // Create message bar
@@ -499,6 +520,11 @@ impl ChatPage for MessagesPage {
                         content: self.message.clone(),
                     });
                     self.message.clear();
+                }
+
+                if logout.clicked() {
+                    events.push_back(ChatEvent::Logout(self.server, self.src.clone()));
+                    events.push_back(ChatEvent::SetPage(LoginPage::new()));
                 }
             });
         });
