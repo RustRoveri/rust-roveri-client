@@ -41,6 +41,20 @@ impl DronePair {
         }
     }
 
+    pub fn get_first(&self) -> Option<&Sender<Packet>> {
+        match &self.drones {
+            [Some((_, sender)), _] => Some(sender),
+            _ => None,
+        }
+    }
+
+    pub fn get_second(&self) -> Option<&Sender<Packet>> {
+        match &self.drones {
+            [_, Some((_, sender))] => Some(sender),
+            _ => None,
+        }
+    }
+
     pub fn contains_drone(&self, id: NodeId) -> bool {
         matches!(&self.drones, [Some((n, _)), _] | [_, Some((n, _))] if *n == id)
     }

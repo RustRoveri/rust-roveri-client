@@ -3,18 +3,16 @@ use log::info;
 use queues::CircularBuffer;
 use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
-use rust_roveri_api::{
-    FloodId, FragmentId, GuiMessage, SessionId,
-};
+use rust_roveri_api::{FloodId, FragmentId, GuiMessage, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::thread;
+use std::time::Duration;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use std::time::Duration;
-use std::thread;
 
 use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
@@ -171,9 +169,7 @@ impl Client {
                 ),
             };
             if let Some(&sender) = header.hops.first() {
-                let _ = self
-                    .message_sender
-                    .send((sender, message));
+                let _ = self.message_sender.send((sender, message));
             } else {
                 panic!("Hops vector the received fragment is empty");
             }
@@ -181,16 +177,12 @@ impl Client {
     }
 
     fn handle_flood_response(&mut self, res: FloodResponse) {
-        if res.flood_id + 1 == self.flood_id {
-            res.path_trace
-                .iter()
-                .zip(res.path_trace.iter().skip(1))
-                .for_each(|(u, v)| {
-                    self.topology.insert_edge(*u, *v);
-                });
-        } else {
-            panic!("Ignoring old FloodResponse");
-        }
+        res.path_trace
+            .iter()
+            .zip(res.path_trace.iter().skip(1))
+            .for_each(|(u, v)| {
+                self.topology.insert_edge(*u, *v);
+            });
     }
 
     fn handle_nack(&mut self, nack: Nack, header: SourceRoutingHeader, session_id: SessionId) {
@@ -284,6 +276,17 @@ impl Client {
     }
 
     fn begin_flood_request(&mut self) {
+        if let Some(first) = self.drones.get_first() {
+            self.send_packet_to_sender(self.get_flood_request(), first);
+            self.flood_id += 1;
+        }
+        if let Some(second) = self.drones.get_second() {
+            self.send_packet_to_sender(self.get_flood_request(), second);
+            self.flood_id += 1;
+        }
+    }
+
+    fn get_flood_request(&self) -> Packet {
         let routing_header = SourceRoutingHeader {
             hop_index: 0,
             hops: Vec::new(),
@@ -295,16 +298,10 @@ impl Client {
             path_trace: vec![(self.id, NodeType::Client)],
         };
 
-        let flood_req_packet = Packet {
+        Packet {
             routing_header,
             session_id: 0,
             pack_type: PacketType::FloodRequest(flood_req),
-        };
-
-        if let Err(msg) = self.drones.send_to_drones(flood_req_packet) {
-            panic!("{}", msg);
-        } else {
-            self.flood_id += 1;
         }
     }
 
