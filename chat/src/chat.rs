@@ -461,6 +461,7 @@ struct MessagesPage {
     server: NodeId,
     src: UserName,
     dst: UserName,
+    scrolled: bool,
     messages: Vec<Message>,
     message: String,
 }
@@ -471,6 +472,7 @@ impl MessagesPage {
             server,
             src,
             dst,
+            scrolled: true,
             messages: Vec::new(),
             message: String::new(),
         })
@@ -483,18 +485,6 @@ impl MessagesPage {
 
 impl ChatPage for MessagesPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading(&self.dst);
-            ui.vertical(|ui| {
-                for message in self.messages.iter() {
-                    if message.me {
-                        ui.label(format!("Me: {}", &message.content));
-                    } else {
-                        ui.colored_label(egui::Color32::GRAY, &message.content);
-                    }
-                }
-            });
-        });
 
         egui::TopBottomPanel::bottom("Message").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -526,6 +516,7 @@ impl ChatPage for MessagesPage {
                         content: self.message.clone(),
                     });
                     self.message.clear();
+                    self.scrolled = false;
                 }
 
                 if logout.clicked() {
@@ -534,11 +525,34 @@ impl ChatPage for MessagesPage {
                 }
             });
         });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading(&self.dst);
+
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let available_width = ui.available_width();
+                ui.set_width(available_width); // Set the width of the content
+
+                for message in self.messages.iter() {
+                    if message.me {
+                        ui.label(format!("Me: {}", &message.content));
+                    } else {
+                        ui.colored_label(egui::Color32::GRAY, &message.content);
+                    }
+                }
+
+                if !self.scrolled {
+                    ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+                    self.scrolled = true;
+                }
+            });
+        });
     }
 
     fn receive_message(&mut self, sender: UserName, content: String) {
         if sender == self.dst {
             self.messages.push(Message { me: false, content });
+            self.scrolled = false;
         } else {
             log::info!("Received message from sender {}, ignoring", sender);
         }
