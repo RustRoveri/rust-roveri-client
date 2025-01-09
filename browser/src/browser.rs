@@ -303,20 +303,23 @@ enum Token {
 impl BrowserPage for TextPage {
     fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                self.tokens.iter().for_each(|token| {
-                    match token {
-                        Token::Text(text) => {
-                            ui.label(text);
-                        }
-                        Token::Link(link) => {
-                            if ui.link(link).clicked() {
-                                events.push_back(BrowserEvent::Visit(link.clone()));
-                                events.push_back(BrowserEvent::UndoStack(link.clone()));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    self.tokens.iter().for_each(|token| {
+                        match token {
+                            Token::Text(text) => {
+                                ui.label(text);
                             }
-                        }
-                    };
+                            Token::Link(link) => {
+                                if ui.link(link).clicked() {
+                                    events.push_back(BrowserEvent::Visit(link.clone()));
+                                    events.push_back(BrowserEvent::UndoStack(link.clone()));
+                                }
+                            }
+                        };
+                    });
                 });
             });
         });

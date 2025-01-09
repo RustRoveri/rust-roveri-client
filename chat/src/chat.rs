@@ -530,8 +530,7 @@ impl ChatPage for MessagesPage {
             ui.heading(&self.dst);
 
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let available_width = ui.available_width();
-                ui.set_width(available_width); // Set the width of the content
+                ui.set_width(ui.available_width());
 
                 for message in self.messages.iter() {
                     if message.me {
