@@ -183,6 +183,7 @@ impl App for Chat {
 
 trait ChatPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context);
+
     fn receive_clients(
         &mut self,
         events: &mut ChatEvents,
@@ -192,9 +193,12 @@ trait ChatPage {
     ) {
         // If you are not in the SignupPage, LoginPage or the ClientsPage
         // you should ignore the client list being updated
+        log::info!("Ignoring client list")
     }
+
     fn receive_message(&mut self, content: String) {
         // If you are not in the MessagesPage you should ignore messages
+        log::info!("Ignoring message")
     }
 }
 
