@@ -297,6 +297,7 @@ impl BrowserPage for TextPage {
     fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 self.tokens.iter().for_each(|token| {
                     match token {
                         Token::Text(text) => {
