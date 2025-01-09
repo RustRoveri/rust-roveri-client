@@ -202,8 +202,11 @@ trait ChatPage {
 struct SignupPage {
     server: String,
     username: String,
-    password: String,
     loading: bool,
+    password: String,
+    password_repeat: String,
+    showing: bool,
+    showing_repeat: bool,
 }
 
 impl SignupPage {
@@ -211,8 +214,11 @@ impl SignupPage {
         Box::new(Self {
             server: String::new(),
             username: String::new(),
-            password: String::new(),
             loading: false,
+            password: String::new(),
+            password_repeat: String::new(),
+            showing: false,
+            showing_repeat: false,
         })
     }
 }
@@ -233,18 +239,32 @@ impl ChatPage for SignupPage {
             });
 
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.password);
+                ui.add(egui::TextEdit::singleline(&mut self.password).password(!self.showing));
                 ui.label("<Password>");
+                self.showing = ui.button("Show").is_pointer_button_down_on();
+            });
+
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.password_repeat)
+                        .password(!self.showing_repeat),
+                );
+                ui.label("Repeat <Password>");
+                self.showing_repeat = ui.button("Show").is_pointer_button_down_on();
             });
 
             if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Sign up").clicked() {
                 if let Ok(server) = self.server.parse::<NodeId>() {
-                    events.push_back(ChatEvent::Signup(
-                        server,
-                        self.username.clone(),
-                        self.password.clone(),
-                    ));
-                    self.loading = true;
+                    if self.password == self.password_repeat {
+                        events.push_back(ChatEvent::Signup(
+                            server,
+                            self.username.clone(),
+                            self.password.clone(),
+                        ));
+                        self.loading = true;
+                    } else {
+                        events.push_back(ChatEvent::Error("Passwords do not match".to_string()));
+                    }
                 } else {
                     events.push_back(ChatEvent::Error(format!(
                         "{} is not a <NodeId>",
@@ -281,6 +301,7 @@ struct LoginPage {
     username: String,
     password: String,
     loading: bool,
+    showing: bool,
 }
 
 impl LoginPage {
@@ -290,6 +311,7 @@ impl LoginPage {
             username: String::new(),
             password: String::new(),
             loading: false,
+            showing: false,
         })
     }
 }
@@ -310,8 +332,9 @@ impl ChatPage for LoginPage {
             });
 
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut self.password);
+                ui.add(egui::TextEdit::singleline(&mut self.password).password(!self.showing));
                 ui.label("<Password>");
+                self.showing = ui.button("Show").is_pointer_button_down_on();
             });
 
             if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Login").clicked() {
@@ -448,26 +471,25 @@ impl ChatPage for MessagesPage {
             });
         });
 
-        egui::TopBottomPanel::bottom("Message")
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.text_edit_singleline(&mut self.message);
-                    let send = ui.button("Send");
-                    if self.message.len() > 0
-                        && (ctx.input(|i| i.key_pressed(Key::Enter)) || send.clicked())
-                    {
-                        events.push_back(ChatEvent::SendMessage(
-                            self.server,
-                            self.dst.clone(),
-                            self.message.clone(),
-                        ));
-                        self.messages.push(Message {
-                            me: true,
-                            content: self.message.clone(),
-                        });
-                    }
-                });
+        egui::TopBottomPanel::bottom("Message").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.text_edit_singleline(&mut self.message);
+                let send = ui.button("Send");
+                if self.message.len() > 0
+                    && (ctx.input(|i| i.key_pressed(Key::Enter)) || send.clicked())
+                {
+                    events.push_back(ChatEvent::SendMessage(
+                        self.server,
+                        self.dst.clone(),
+                        self.message.clone(),
+                    ));
+                    self.messages.push(Message {
+                        me: true,
+                        content: self.message.clone(),
+                    });
+                }
             });
+        });
     }
 
     fn receive_message(&mut self, content: String) {
