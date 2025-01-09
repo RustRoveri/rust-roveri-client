@@ -479,7 +479,7 @@ impl ChatPage for MessagesPage {
 
                 // Create message bar
                 let text_edit_id = egui::Id::new("message_bar");
-                let text_edit = ui.add(
+                ui.add(
                     egui::TextEdit::singleline(&mut self.message)
                         .id(text_edit_id)
                         .desired_width(f32::INFINITY),
