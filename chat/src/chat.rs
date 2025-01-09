@@ -84,6 +84,15 @@ impl Chat {
         }
     }
 
+    fn send_message_request(&mut self, server: NodeId, username: UserName, message: String) {
+        if let Ok(bytes) = to_allocvec(&ChatRequest::Message(username, message)) {
+            self.message_sender.send((server, bytes));
+        } else {
+            self.events
+                .push_back(ChatEvent::Error("Could not send message".to_string()));
+        }
+    }
+
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) {
         if let Ok(response) = from_bytes::<ChatResponse>(&response) {
             match response {
@@ -157,6 +166,11 @@ impl App for Chat {
                 });
         }
 
+        // Receive message
+        if let Ok((server, response)) = self.message_receiver.try_recv() {
+            self.handle_response(server, response);
+        }
+
         // Handle events
         while let Some(event) = self.events.pop_front() {
             match event {
@@ -170,10 +184,7 @@ impl App for Chat {
                     self.send_logout_request(server, username);
                 }
                 ChatEvent::SendMessage(server, username, message) => {
-                    if let Ok(bytes) = to_allocvec(&ChatRequest::Message(username, message.clone()))
-                    {
-                        self.message_sender.send((server, bytes));
-                    }
+                    self.send_message_request(server, username, message);
                 }
                 ChatEvent::Error(message) => {
                     self.error = message;
@@ -183,11 +194,6 @@ impl App for Chat {
                     self.page = page;
                 }
             }
-        }
-
-        // Receive message
-        if let Ok((server, response)) = self.message_receiver.try_recv() {
-            self.handle_response(server, response);
         }
     }
 }
