@@ -123,6 +123,7 @@ impl Client {
     }
 
     fn handle_packet(&mut self, packet: Packet) {
+        println!("Received packet {}", packet.clone());
         match packet.pack_type {
             PacketType::MsgFragment(fragment) => {
                 self.handle_fragment(fragment, packet.routing_header, packet.session_id)
@@ -262,7 +263,6 @@ impl Client {
                 panic!("Destination is client")
             };
 
-            println!("Sending {} from {} to {}", packet.clone(), self.id, dst);
             self.send_packet_to_drone(packet, next_id);
         } else {
             let _ = self.fragments_pend.add(FragmentAttempt {
@@ -797,7 +797,7 @@ mod tests {
     };
 
     #[test]
-    fn server() {
+    fn server_test() {
         // Create browser
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
@@ -877,9 +877,9 @@ mod tests {
 
         message_sender_tx.send((SERVER_ID, to_allocvec(&ContentRequest::List).unwrap()));
         //command_recv_tx_client.send(ClientCommand::Crash);
+        r11.recv();
         message_receiver_rx.recv();
-        assert!(client_handle.join().is_ok());
-
         thread::sleep(Duration::from_millis(100));
+        assert!(client_handle.join().is_ok());
     }
 }
