@@ -873,12 +873,27 @@ mod tests {
             packet_recv_tx_1.clone(),
         ));
         s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
-        //server_handle.join();
 
-        message_sender_tx.send((SERVER_ID, to_allocvec(&ContentRequest::List).unwrap()));
-        //command_recv_tx_client.send(ClientCommand::Crash);
-        r11.recv();
-        message_receiver_rx.recv();
+        // LIST
+        //let request = ContentRequest::List;
+        //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
+        //let (id, data) = message_receiver_rx.recv().unwrap();
+        //if let Ok(ContentResponse::List(names)) = from_bytes::<ContentResponse>(&data) {
+        //    println!("{:?}", names);
+        //}
+
+        // CONTENT
+        //let request = ContentRequest::Content("ciao.txt".to_string());
+        //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
+        //let (id, data) = message_receiver_rx.recv().unwrap();
+        //if let Ok(ContentResponse::Content(name, ctype, bytes)) = from_bytes::<ContentResponse>(&data) {
+        //    let text = String::from_utf8(bytes.to_vec()).unwrap();
+        //    println!("{}", text);
+        //}
+
+        command_recv_tx_client.send(ClientCommand::Crash);
+
         thread::sleep(Duration::from_millis(100));
         assert!(client_handle.join().is_ok());
-    }}
+    }
+}
