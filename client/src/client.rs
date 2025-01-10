@@ -48,7 +48,7 @@ pub struct Client {
 }
 
 impl Client {
-    fn new(
+    pub fn new(
         id: NodeId,
         packet_receiver: Receiver<Packet>,
         command_receiver: Receiver<ClientCommand>,
@@ -72,7 +72,7 @@ impl Client {
         }
     }
 
-    fn run(&mut self) {
+    pub fn run(&mut self) {
         while !self.should_terminate {
             select_biased!(
                 recv(self.packet_receiver) -> packet => {
