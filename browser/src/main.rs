@@ -1,76 +1,130 @@
-use browser::browser::Browser;
-use client::client::Client;
 use crossbeam_channel::unbounded;
+use client::client::Client;
 use crossbeam_channel::{select_biased, Receiver, Sender};
-use eframe::egui;
-use eframe::App;
-use log::info;
-use postcard::to_allocvec;
+use postcard::{from_bytes, to_allocvec};
+use rust_roveri::RustRoveri;
 use rust_roveri_api::ClientCommand;
+use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
+use rust_roveri_api::ServerCommand;
+use rust_roveri_api::ServerEvent;
+use rust_roveri_api::ServerType;
 use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
+use server::Server;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::thread;
+use std::time::Duration;
+use wg_2024::controller::DroneCommand;
+use wg_2024::controller::DroneEvent;
+use wg_2024::drone::Drone;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-
-const ROOVERI_LOGO: &[u8] = include_bytes!("../../resources/rooveri.png");
+use browser::browser::Browser;
 
 fn main() {
-    let options = eframe::NativeOptions::default();
-
     // Create browser
     let (message_sender_tx, message_sender_rx) = unbounded();
     let (message_receiver_tx, message_receiver_rx) = unbounded();
-    let browser = Browser::new(message_sender_tx, message_receiver_rx);
+    let browser = Browser::new(message_sender_tx.clone(), message_receiver_rx);
 
-    //// Simulate browser receiving ContentResponse from Client
-    //const SERVER_ID: u8 = 72;
-    //thread::spawn(move || {
-    //    message_receiver_tx.send((
-    //        SERVER_ID,
-    //        to_allocvec(&ContentResponse::Content(
-    //            "file.png".to_string(),
-    //            ContentType::Image,
-    //            ROOVERI_LOGO.to_vec(),
-    //        )).unwrap(),
-    //    ));
-    //});
+    // Create client channels
+    const CLIENT_ID: NodeId = 70;
+    let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+    let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
 
-    // Simulate browser receiving ContentResponse from Client
-    const SERVER_ID: u8 = 72;
-    thread::spawn(move || {
-        let text = "Lorem ipsum odor amet, consectetuer adipiscing elit. Ligula sed suspendisse egestas proin tempus faucibus neque quam ante. Magna tellus sem enim facilisi aliquam sit luctus molestie odio? Hendrerit nulla inceptos tortor nunc tristique inceptos quam ridiculus. Mi fames lacus, lacus aliquam dapibus tortor libero sollicitudin. Ligula fames orci natoque eget eu fringilla. Nostra tincidunt libero cras blandit vestibulum ac blandit. Phasellus malesuada dictum mus risus magnis varius turpis.
+    // Create drone 1 channels
+    const DRONE_1_ID: NodeId = 71;
+    let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+    let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+    let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
 
-Ligula orci porttitor cubilia ex interdum malesuada euismod leo malesuada. Consectetur phasellus dignissim penatibus dis lorem vel molestie elit. Platea molestie dolor tristique egestas magnis fringilla. Inceptos leo imperdiet nunc fermentum aliquet. Molestie torquent montes feugiat elementum ullamcorper. Ipsum consequat parturient sagittis; libero iaculis duis. Adipiscing vulputate aenean dictumst tristique blandit viverra. Scelerisque a tincidunt aptent; ornare est litora.
+    // Create server channels
+    const SERVER_ID: NodeId = 72;
+    let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+    let (s00, r01) = unbounded::<ServerCommand>();
+    let (s10, r11) = unbounded::<ServerEvent>();
 
-Elementum phasellus sagittis mauris non ultricies suscipit sodales taciti. Placerat ad scelerisque est lectus litora maecenas dignissim sapien donec. Nostra class scelerisque pretium sed ridiculus. Tellus imperdiet integer nisl quisque rutrum nullam; dui eros tortor. Mus habitant volutpat posuere dapibus facilisis dictum feugiat. Consequat maximus parturient diam molestie libero blandit, pretium ex. Mus ultricies suspendisse eu; pulvinar nam lacinia dis.
-
-Condimentum nisl tempus senectus semper volutpat. Non torquent vitae class sapien nascetur fringilla. Congue pretium fermentum ornare; torquent condimentum nunc. In imperdiet congue consectetur morbi parturient libero. Proin diam lacinia orci ante sed molestie ut. Consectetur sem tempus feugiat imperdiet proin imperdiet mi. Duis mauris lobortis commodo class; ultricies leo adipiscing dui. Augue nec dapibus mi scelerisque dapibus lectus facilisis.
-
-Feugiat proin habitant id, ornare imperdiet integer. Sapien fringilla lacinia pulvinar eros id venenatis quis. Habitasse fusce class nec magnis vestibulum. Nec cubilia leo in; bibendum aliquet sem. Magna quisque faucibus orci habitasse conubia. Sapien torquent cras ultricies, sed neque laoreet. Malesuada himenaeos magna id dolor nam ultrices. Lobortis interdum morbi ultrices porta aenean ultrices. Urna metus dapibus ad id, dis tempor egestas dignissim.
-
-Sed torquent quis curabitur quam efficitur id. Risus torquent fusce massa vehicula faucibus; nec odio. Libero ligula vulputate eros inceptos morbi phasellus felis. Dictum ut massa nibh vitae duis. Vehicula per in ex dis feugiat himenaeos. Nostra mollis erat fames natoque tellus tristique. Massa ligula feugiat ullamcorper quis senectus inceptos. Laoreet feugiat mi, dapibus tempus lectus justo aliquet id.
-
-Netus nibh efficitur diam dignissim neque. Netus nulla duis nec ornare magna eget? Odio ornare imperdiet placerat velit aptent habitant. Adipiscing varius tortor fringilla natoque pharetra. Cursus luctus ultricies ante odio accumsan. Posuere aliquet curae inceptos donec praesent.
-
-Libero nec metus laoreet vestibulum maximus natoque consequat. Elit eget posuere ex pulvinar ornare lacinia eget. Urna eros eu quisque fames, phasellus enim velit. Maximus ante id risus integer nec venenatis dolor. Venenatis sodales vel sit est lacus. Senectus mi eleifend habitant porta aliquam neque bibendum.
-
-Porttitor quisque eget consectetur vitae cras hac ornare posuere lobortis. Erat nec feugiat est placerat, gravida pellentesque. Cras massa augue elementum habitant tristique conubia sapien sagittis. Efficitur velit dis ultricies fringilla, ridiculus nascetur proin nisi. Nascetur luctus hac facilisis mus, erat auctor bibendum quis nascetur. Non etiam dis pharetra cubilia integer consectetur non egestas. Eleifend posuere sodales, vestibulum hendrerit vel vulputate enim.
-
-Nullam mus pellentesque imperdiet hendrerit metus. Magna interdum hendrerit non vel turpis magnis est ultrices. Interdum curae nulla maximus condimentum tortor gravida? Libero ac morbi enim elementum sapien duis facilisis pulvinar? Adipiscing dictumst sollicitudin commodo; vel morbi orci sapien. Sem scelerisque eu cras semper ultricies dignissim? Hac suscipit porta lectus dui fames. Vel proin pharetra consequat porttitor mus vulputate parturient mattis. Maecenas himenaeos ante netus vel cras odio aptent mus. Phasellus dignissim habitasse elit magna et, id felis.";
-        message_receiver_tx.send((
-                SERVER_ID,
-                to_allocvec(&ContentResponse::Content("file.txt".to_string(), ContentType::Text, text.as_bytes().to_vec())).unwrap(),
-        ));
+    // Create client
+    let mut client = Client::new(
+        CLIENT_ID,
+        packet_recv_rx_client,
+        command_recv_rx_client,
+        message_sender_rx,
+        message_receiver_tx,
+    );
+    client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+    let client_handle = thread::spawn(move || {
+        client.run();
     });
 
+    // Create drone 1
+    let packet_send_1 = HashMap::new();
+    let mut drone_1 = RustRoveri::new(
+        DRONE_1_ID,
+        controller_send_tx_1,
+        controller_recv_rx_1,
+        packet_recv_rx_1.clone(),
+        packet_send_1,
+        0.0,
+    );
+    let handle_1 = thread::spawn(move || drone_1.run());
+    controller_recv_tx_1
+        .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+        ))
+        .expect("Cant add client to drone 1 neighbors");
+    controller_recv_tx_1
+        .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+        ))
+        .expect("Cant add client to drone 1 neighbors");
+
+    // Create server
+    let mut server = Server::new(
+        SERVER_ID,
+        r01,
+        packet_recv_rx_server,
+        s10,
+        ServerType::ContentText,
+        //ServerType::ContentMedia,
+    );
+    let server_handle = thread::spawn(move || {
+        server.run();
+    });
+    s00.send(ServerCommand::AddDrone(
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
+    ));
+    s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
+
+    // LIST
+    //let request = ContentRequest::List;
+    //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
+    //let (id, data) = message_receiver_rx.recv().unwrap();
+    //if let Ok(ContentResponse::List(names)) = from_bytes::<ContentResponse>(&data) {
+    //    println!("{:?}", names);
+    //}
+
+    // CONTENT
+    //let request = ContentRequest::Content("ciao.txt".to_string());
+    //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
+    //let (id, data) = message_receiver_rx.recv().unwrap();
+    //if let Ok(ContentResponse::Content(name, ctype, bytes)) = from_bytes::<ContentResponse>(&data) {
+    //    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    //    println!("{}", text);
+    //}
+    //command_recv_tx_client.send(ClientCommand::Crash);
+
     //thread::spawn(move || {
+    let options = eframe::NativeOptions::default();
     eframe::run_native("Browser", options, Box::new(|cc| Ok(Box::new(browser))));
     //});
 }

@@ -16,6 +16,7 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
+use rust_roveri_api::ContentRequest;
 
 use crate::undo_stack::UndoStack;
 
@@ -52,12 +53,12 @@ impl Browser {
         }
     }
 
-    fn send_request(&mut self) -> Box<dyn BrowserPage> {
+    fn send_content_request(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
             return IdlePage::new();
         }
 
-        let Some((id, address)) = self.query.split_once('/') else {
+        let Some((id, content)) = self.query.split_once('/') else {
             return ErrorPage::new(
                 "Malformed address, the address should be formatted like this <NodeId>/<ContentName>"
                 .to_string(),
@@ -68,7 +69,7 @@ impl Browser {
             return ErrorPage::new(format!("{} is not a <NodeId>", id));
         };
 
-        let Ok(address) = to_allocvec(address) else {
+        let Ok(address) = to_allocvec(&ContentRequest::Content(content.to_string())) else {
             return ErrorPage::new("Could not serialize the specified <ContentName>".to_string());
         };
 
@@ -88,7 +89,9 @@ impl Browser {
                 ContentResponse::ContentNotFound(name) => {
                     ErrorPage::new(format!("Content {} not found", name))
                 }
-                ContentResponse::InternalServerError(message) => ErrorPage::new(message),
+                ContentResponse::InternalServerError(message) => {
+                    ErrorPage::new(format!("Internal server error: {}", message))
+                }
             }
         } else {
             ErrorPage::new(format!(
@@ -180,7 +183,7 @@ impl App for Browser {
             match event {
                 BrowserEvent::Visit(query) => {
                     self.query = query;
-                    self.page = self.send_request();
+                    self.page = self.send_content_request();
                 }
                 BrowserEvent::UndoStack(query) => {
                     self.undo_stack.push(query);

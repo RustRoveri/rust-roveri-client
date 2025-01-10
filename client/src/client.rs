@@ -92,11 +92,13 @@ impl Client {
                         self.send_message(dst, data);
                     }
                 }
-            );
 
-            if let Ok(attempt) = self.fragments_pend.remove() {
-                self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
-            }
+                default => {
+                    if let Ok(attempt) = self.fragments_pend.remove() {
+                        self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
+                    }
+                }
+            );
         }
     }
 
@@ -123,7 +125,6 @@ impl Client {
     }
 
     fn handle_packet(&mut self, packet: Packet) {
-        println!("Received packet {}", packet.clone());
         match packet.pack_type {
             PacketType::MsgFragment(fragment) => {
                 self.handle_fragment(fragment, packet.routing_header, packet.session_id)
@@ -143,6 +144,7 @@ impl Client {
         header: SourceRoutingHeader,
         session_id: SessionId,
     ) {
+        println!("Received fragment {}", fragment.clone());
         let is_complete = match self.assemblers.entry(session_id) {
             Entry::Occupied(occupied) => {
                 let assembler = occupied.into_mut();
@@ -883,13 +885,13 @@ mod tests {
         //}
 
         // CONTENT
-        //let request = ContentRequest::Content("ciao.txt".to_string());
-        //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
-        //let (id, data) = message_receiver_rx.recv().unwrap();
-        //if let Ok(ContentResponse::Content(name, ctype, bytes)) = from_bytes::<ContentResponse>(&data) {
-        //    let text = String::from_utf8(bytes.to_vec()).unwrap();
-        //    println!("{}", text);
-        //}
+        let request = ContentRequest::Content("ciao.txt".to_string());
+        message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
+        let (id, data) = message_receiver_rx.recv().unwrap();
+        if let Ok(ContentResponse::Content(name, ctype, bytes)) = from_bytes::<ContentResponse>(&data) {
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            println!("{}", text);
+        }
 
         command_recv_tx_client.send(ClientCommand::Crash);
 
