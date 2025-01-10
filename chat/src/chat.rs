@@ -25,7 +25,8 @@ enum ChatEvent {
     Signup(NodeId, UserName, Password),
     Login(NodeId, UserName, Password),
     Logout(NodeId, UserName),
-    SendMessage(NodeId, UserName, String),
+    ClientList(NodeId, UserName),
+    SendMessage(NodeId, UserName, UserName, String),
     Error(String),
 }
 
@@ -57,39 +58,14 @@ impl Chat {
         }
     }
 
-    fn send_register_request(&mut self, server: NodeId, username: UserName, password: Password) {
-        if let Ok(bytes) = to_allocvec(&ChatRequest::Register(username, password)) {
+    fn send_request(&mut self, server: NodeId, request: ChatRequest) {
+        if let Ok(bytes) = to_allocvec(&request) {
             self.message_sender.send((server, bytes));
         } else {
+            //self.events
+            //    .push_back(ChatEvent::Error(format!("Could not send request: {}", request)));
             self.events
-                .push_back(ChatEvent::Error("Unexpected".to_string()));
-        }
-    }
-
-    fn send_login_request(&mut self, server: NodeId, username: UserName, password: Password) {
-        if let Ok(bytes) = to_allocvec(&ChatRequest::Login(username, password)) {
-            self.message_sender.send((server, bytes));
-        } else {
-            self.events
-                .push_back(ChatEvent::Error("Unexpected".to_string()));
-        }
-    }
-
-    fn send_logout_request(&mut self, server: NodeId, username: UserName) {
-        if let Ok(bytes) = to_allocvec(&ChatRequest::Logout(username)) {
-            self.message_sender.send((server, bytes));
-        } else {
-            self.events
-                .push_back(ChatEvent::Error("Unexpected".to_string()));
-        }
-    }
-
-    fn send_message_request(&mut self, server: NodeId, username: UserName, message: String) {
-        if let Ok(bytes) = to_allocvec(&ChatRequest::Message(username, message)) {
-            self.message_sender.send((server, bytes));
-        } else {
-            self.events
-                .push_back(ChatEvent::Error("Could not send message".to_string()));
+                .push_back(ChatEvent::Error("Cannot send request".to_string()));
         }
     }
 
@@ -175,16 +151,19 @@ impl App for Chat {
         while let Some(event) = self.events.pop_front() {
             match event {
                 ChatEvent::Signup(server, username, password) => {
-                    self.send_register_request(server, username, password);
+                    self.send_request(server, ChatRequest::Register(username, password));
                 }
                 ChatEvent::Login(server, username, password) => {
-                    self.send_login_request(server, username, password);
+                    self.send_request(server, ChatRequest::Login(username, password));
                 }
                 ChatEvent::Logout(server, username) => {
-                    self.send_logout_request(server, username);
+                    self.send_request(server, ChatRequest::Logout(username));
                 }
-                ChatEvent::SendMessage(server, username, message) => {
-                    self.send_message_request(server, username, message);
+                ChatEvent::ClientList(server, username) => {
+                    self.send_request(server, ChatRequest::ClientList(username));
+                }
+                ChatEvent::SendMessage(server, src, dst, message) => {
+                    self.send_request(server, ChatRequest::Message(src, dst, message));
                 }
                 ChatEvent::Error(message) => {
                     self.error = message;
@@ -207,14 +186,10 @@ trait ChatPage {
         server: NodeId,
         username: UserName,
         clients: Vec<UserName>,
-    ) {
-        // If you are not in the SignupPage, LoginPage or the ClientsPage
-        // you should ignore the client list being updated
-        log::info!("Ignoring client list")
-    }
+    );
 
+    // If you are not in the MessagesPage you should ignore messages
     fn receive_message(&mut self, sender: UserName, content: String) {
-        // If you are not in the MessagesPage you should ignore messages
         log::info!("Ignoring message")
     }
 }
@@ -485,11 +460,13 @@ impl MessagesPage {
 
 impl ChatPage for MessagesPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context) {
-
         egui::TopBottomPanel::bottom("Message").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                // Create logout
+                // Create logout button
                 let logout = egui::Button::new("Log out").ui(ui);
+
+                // Create goback button
+                let goback = egui::Button::new("Go back").ui(ui);
 
                 // Create submit button
                 let submit = egui::Button::new("Submit").ui(ui);
@@ -508,6 +485,7 @@ impl ChatPage for MessagesPage {
                 {
                     events.push_back(ChatEvent::SendMessage(
                         self.server,
+                        self.src.clone(),
                         self.dst.clone(),
                         self.message.clone(),
                     ));
@@ -523,11 +501,15 @@ impl ChatPage for MessagesPage {
                     events.push_back(ChatEvent::Logout(self.server, self.src.clone()));
                     events.push_back(ChatEvent::SetPage(LoginPage::new()));
                 }
+
+                if goback.clicked() {
+                    events.push_back(ChatEvent::ClientList(self.server, self.src.clone()))
+                }
             });
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading(&self.dst);
+            ui.heading(format!("{} at {}", &self.dst, &self.server));
 
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -546,6 +528,18 @@ impl ChatPage for MessagesPage {
                 }
             });
         });
+    }
+
+    fn receive_clients(
+        &mut self,
+        events: &mut ChatEvents,
+        server: NodeId,
+        username: UserName,
+        clients: Vec<UserName>,
+    ) {
+        events.push_back(ChatEvent::SetPage(ClientsPage::new(
+            server, username, clients,
+        )));
     }
 
     fn receive_message(&mut self, sender: UserName, content: String) {

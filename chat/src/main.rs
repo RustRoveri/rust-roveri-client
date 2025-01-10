@@ -1,8 +1,8 @@
+use chat::chat::Chat;
 use client::client::Client;
 use crossbeam_channel::unbounded;
 use crossbeam_channel::{select_biased, Receiver, Sender};
 use eframe::egui;
-use eframe::App;
 use log::info;
 use postcard::to_allocvec;
 use rust_roveri_api::ClientCommand;
@@ -17,7 +17,6 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use chat::chat::Chat;
 
 fn main() {
     let options = eframe::NativeOptions::default();
