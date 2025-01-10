@@ -881,5 +881,4 @@ mod tests {
         message_receiver_rx.recv();
         thread::sleep(Duration::from_millis(100));
         assert!(client_handle.join().is_ok());
-    }
-}
+    }}
