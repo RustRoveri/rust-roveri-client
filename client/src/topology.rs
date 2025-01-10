@@ -75,7 +75,6 @@ impl Topology {
 
             for &v in self.graph[u as usize].iter() {
                 if !visited[v as usize]
-                    && matches!(self.types[v as usize], NodeType::Drone)
                     && !self.poisoned[v as usize]
                 {
                     visited[v as usize] = true;
@@ -106,7 +105,7 @@ impl Topology {
             }
 
             for &v in self.graph[u as usize].iter() {
-                if !visited[v as usize] && matches!(self.types[v as usize], NodeType::Drone) {
+                if !visited[v as usize] {
                     visited[v as usize] = true;
                     parents[v as usize] = Some(u);
                     let _ = queue.add(v);
