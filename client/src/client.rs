@@ -33,14 +33,14 @@ pub struct Client {
     pub should_terminate: bool,
     pub topology: Topology,
 
-    pub // Interfaces
+    // Interfaces
     pub drones: DronePair,
     pub packet_receiver: Receiver<Packet>,
     pub command_receiver: Receiver<ClientCommand>,
     pub message_receiver: Receiver<GuiMessage>,
     pub message_sender: Sender<GuiMessage>,
 
-    pub // Fragments
+    // Fragments
     pub fragments_pend: CircularBuffer<FragmentAttempt>,
     pub fragments_sent: HashMap<FragmentId, FragmentAttempt>,
     pub assemblers: HashMap<SessionId, Assembler>,
