@@ -18,7 +18,7 @@ use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
 use crate::topology::Topology;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct FragmentAttempt {
     dst: NodeId,
     session_id: SessionId,
@@ -28,27 +28,27 @@ struct FragmentAttempt {
 const BUFFER_LEN: usize = 1024;
 
 pub struct Client {
-    pub id: NodeId,
-    pub flood_id: FloodId,
-    pub should_terminate: bool,
-    pub topology: Topology,
+    id: NodeId,
+    flood_id: FloodId,
+    should_terminate: bool,
+    topology: Topology,
 
     // Interfaces
-    pub drones: DronePair,
-    pub packet_receiver: Receiver<Packet>,
-    pub command_receiver: Receiver<ClientCommand>,
-    pub message_receiver: Receiver<GuiMessage>,
-    pub message_sender: Sender<GuiMessage>,
+    drones: DronePair,
+    packet_receiver: Receiver<Packet>,
+    command_receiver: Receiver<ClientCommand>,
+    message_receiver: Receiver<GuiMessage>,
+    message_sender: Sender<GuiMessage>,
 
     // Fragments
-    pub fragments_pend: CircularBuffer<FragmentAttempt>,
-    pub fragments_sent: HashMap<FragmentId, FragmentAttempt>,
-    pub assemblers: HashMap<SessionId, Assembler>,
-    pub session_id: SessionId,
+    fragments_pend: CircularBuffer<FragmentAttempt>,
+    fragments_sent: HashMap<FragmentId, FragmentAttempt>,
+    assemblers: HashMap<SessionId, Assembler>,
+    session_id: SessionId,
 }
 
 impl Client {
-    pub fn new(
+    fn new(
         id: NodeId,
         packet_receiver: Receiver<Packet>,
         command_receiver: Receiver<ClientCommand>,
@@ -72,8 +72,7 @@ impl Client {
         }
     }
 
-    pub fn run(&mut self) {
-        println!("{}", self.topology);
+    fn run(&mut self) {
         while !self.should_terminate {
             select_biased!(
                 recv(self.packet_receiver) -> packet => {
@@ -272,6 +271,7 @@ impl Client {
                 session_id,
                 fragment,
             });
+            self.begin_flood_request();
         }
     }
 
@@ -765,3 +765,108 @@ impl Client {
 //        let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
 //    }
 //}
+
+#[cfg(test)]
+mod tests {
+    use crate::client::Client;
+    use server::Server;
+    use std::thread;
+    use crossbeam_channel::unbounded;
+    use crossbeam_channel::{select_biased, Receiver, Sender};
+    use rust_roveri_api::ClientCommand;
+    use rust_roveri_api::ContentResponse;
+    use rust_roveri_api::ContentType;
+    use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
+    use std::collections::hash_map::Entry;
+    use std::collections::HashMap;
+    use wg_2024::network::{NodeId, SourceRoutingHeader};
+    use wg_2024::packet::{
+        Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
+        FRAGMENT_DSIZE,
+    };
+    use rust_roveri_api::ServerCommand;
+    use rust_roveri_api::ServerType;
+    use rust_roveri_api::ServerEvent;
+    use rust_roveri::RustRoveri;
+    use wg_2024::controller::DroneCommand;
+    use wg_2024::controller::DroneEvent;
+    use wg_2024::drone::Drone;
+    use std::time::Duration;
+    use std::path::PathBuf;
+    use postcard::{from_bytes, to_allocvec};
+    use rust_roveri_api::ContentRequest;
+
+    #[test]
+    fn server() {
+        // Create browser
+        let (message_sender_tx, message_sender_rx) = unbounded();
+        let (message_receiver_tx, message_receiver_rx) = unbounded();
+        //let browser = Browser::new(message_sender_tx.clone(), message_receiver_rx);
+
+        // Create client channels
+        const CLIENT_ID: NodeId = 70;
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+
+        // Create drone 1 channels
+        const DRONE_1_ID: NodeId = 71;
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+
+        // Create server channels
+        const SERVER_ID: NodeId = 72;
+        let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+        let (s00, r01) = unbounded::<ServerCommand>();
+        let (s10, r11) = unbounded::<ServerEvent>();
+
+        // Create client
+        let mut client = Client::new(CLIENT_ID, packet_recv_rx_client, command_recv_rx_client, message_sender_rx, message_receiver_tx);
+        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+        let client_handle = thread::spawn(move || {
+            client.run();
+        });
+
+        // Create drone 1
+        let packet_send_1 = HashMap::new();
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            0.0,
+        );
+        let drone_1_handle = thread::spawn(move || drone_1.run());
+        controller_recv_tx_1.send(DroneCommand::AddSender(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cant add client to drone 1 neighbors");
+        controller_recv_tx_1.send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cant add client to drone 1 neighbors");
+
+        // Create server
+        let mut server = Server::new(SERVER_ID, r01, packet_recv_rx_server, s10, ServerType::ContentText);
+        let server_handle = thread::spawn(move || {
+            server.run();
+        });
+        s00.send(ServerCommand::AddDrone(DRONE_1_ID, packet_recv_tx_1.clone()));
+        s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
+
+        message_sender_tx.send((SERVER_ID, to_allocvec(&ContentRequest::List).unwrap()));
+        //println!("{:?}", packet_recv_rx_1.recv());
+
+        panic!("SI");
+
+        // Join
+        let _ = client_handle.join();
+        let _ = server_handle.join();
+        //let _ = drone_1_handle.join();
+
+        thread::sleep(Duration::from_millis(100));
+    }
+}
