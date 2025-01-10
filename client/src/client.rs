@@ -28,23 +28,23 @@ struct FragmentAttempt {
 const BUFFER_LEN: usize = 1024;
 
 pub struct Client {
-    id: NodeId,
-    flood_id: FloodId,
-    should_terminate: bool,
-    topology: Topology,
+    pub id: NodeId,
+    pub flood_id: FloodId,
+    pub should_terminate: bool,
+    pub topology: Topology,
 
-    // Interfaces
-    drones: DronePair,
-    packet_receiver: Receiver<Packet>,
-    command_receiver: Receiver<ClientCommand>,
-    message_receiver: Receiver<GuiMessage>,
-    message_sender: Sender<GuiMessage>,
+    pub // Interfaces
+    pub drones: DronePair,
+    pub packet_receiver: Receiver<Packet>,
+    pub command_receiver: Receiver<ClientCommand>,
+    pub message_receiver: Receiver<GuiMessage>,
+    pub message_sender: Sender<GuiMessage>,
 
-    // Fragments
-    fragments_pend: CircularBuffer<FragmentAttempt>,
-    fragments_sent: HashMap<FragmentId, FragmentAttempt>,
-    assemblers: HashMap<SessionId, Assembler>,
-    session_id: SessionId,
+    pub // Fragments
+    pub fragments_pend: CircularBuffer<FragmentAttempt>,
+    pub fragments_sent: HashMap<FragmentId, FragmentAttempt>,
+    pub assemblers: HashMap<SessionId, Assembler>,
+    pub session_id: SessionId,
 }
 
 impl Client {
