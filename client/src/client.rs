@@ -445,6 +445,7 @@ mod tests {
         const DRONE_1_ID: NodeId = 71;
         const DRONE_2_ID: NodeId = 72;
         const DRONE_3_ID: NodeId = 73;
+        const PDR: f32 = 0.9;
 
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
@@ -472,7 +473,7 @@ mod tests {
             controller_recv_rx_1,
             packet_recv_rx_1.clone(),
             packet_send_1,
-            0.0,
+            PDR,
         );
         let handle_1 = thread::spawn(move || drone_1.run());
 
@@ -489,7 +490,7 @@ mod tests {
             controller_recv_rx_2,
             packet_recv_rx_2,
             packet_send_2,
-            0.0,
+            PDR,
         );
         let handle_2 = thread::spawn(move || drone_2.run());
 
@@ -506,7 +507,7 @@ mod tests {
             controller_recv_rx_3,
             packet_recv_rx_3,
             packet_send_3,
-            0.0,
+            PDR,
         );
         let handle_3 = thread::spawn(move || drone_3.run());
 
@@ -618,6 +619,7 @@ mod tests {
         const DRONE_2_ID: NodeId = 72;
         const DRONE_3_ID: NodeId = 73;
         const SERVER_ID: NodeId = 74;
+        const PDR: f32 = 0.9;
 
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
@@ -658,7 +660,7 @@ mod tests {
             controller_recv_rx_1,
             packet_recv_rx_1.clone(),
             packet_send_1,
-            0.0,
+            PDR,
         );
         let handle_1 = thread::spawn(move || drone_1.run());
 
@@ -675,7 +677,7 @@ mod tests {
             controller_recv_rx_2,
             packet_recv_rx_2,
             packet_send_2,
-            0.0,
+            PDR,
         );
         let handle_2 = thread::spawn(move || drone_2.run());
 
@@ -692,7 +694,7 @@ mod tests {
             controller_recv_rx_3,
             packet_recv_rx_3,
             packet_send_3,
-            0.0,
+            PDR,
         );
         let handle_3 = thread::spawn(move || drone_3.run());
 
@@ -816,23 +818,25 @@ mod tests {
 
     #[test]
     fn test_list_request() {
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const SERVER_ID: NodeId = 72;
+        const PDR: f32 = 0.9;
+
         // Create browser
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
 
         // Create client channels
-        const CLIENT_ID: NodeId = 70;
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
 
         // Create drone 1 channels
-        const DRONE_1_ID: NodeId = 71;
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
         let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
         let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
 
         // Create server channels
-        const SERVER_ID: NodeId = 72;
         let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
         let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
         let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
@@ -858,7 +862,7 @@ mod tests {
             controller_recv_rx_1,
             packet_recv_rx_1.clone(),
             packet_send_1,
-            0.0,
+            PDR,
         );
         let handle_1 = thread::spawn(move || drone_1.run());
         controller_recv_tx_1
@@ -904,7 +908,14 @@ mod tests {
             .expect("Client did not receive a ContentResponse");
         match from_bytes::<ContentResponse>(&data) {
             Ok(ContentResponse::List(names)) => {
-                assert_eq!(names, vec!["src".to_string(), "Cargo.toml".to_string()]);
+                assert_eq!(
+                    names,
+                    vec![
+                        "src".to_string(),
+                        "Cargo.toml".to_string(),
+                        "README.md".to_string()
+                    ]
+                );
             }
             _ => panic!("ContentResponse is not a List"),
         }
@@ -918,23 +929,25 @@ mod tests {
 
     #[test]
     fn test_content_request() {
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const SERVER_ID: NodeId = 72;
+        const PDR: f32 = 0.9;
+
         // Create browser
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
 
         // Create client channels
-        const CLIENT_ID: NodeId = 70;
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
 
         // Create drone 1 channels
-        const DRONE_1_ID: NodeId = 71;
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
         let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
         let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
 
         // Create server channels
-        const SERVER_ID: NodeId = 72;
         let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
         let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
         let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
@@ -960,7 +973,7 @@ mod tests {
             controller_recv_rx_1,
             packet_recv_rx_1.clone(),
             packet_send_1,
-            0.0,
+            PDR,
         );
         let handle_1 = thread::spawn(move || drone_1.run());
         controller_recv_tx_1
@@ -1039,6 +1052,7 @@ mod tests {
         let MESSAGE_1 = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Donec mi augue, pretium id neque sed, suscipit pretium nunc. Aliquam et tortor sodales, elementum lorem in, viverra urna. Phasellus porttitor facilisis auctor. Maecenas eu laoreet velit. Suspendisse dictum sollicitudin nisi, in tempor nunc volutpat a. Suspendisse elementum nulla quam, sed pharetra eros semper vel. Pellentesque non porta nisi, nec dapibus est. Proin commodo et velit sit amet ultricies. Pellentesque facilisis, ligula a viverra tincidunt, nulla metus tristique velit, vel maximus leo est eu nulla.
 Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada, risus vel mollis lacinia, risus velit egestas orci, et accumsan turpis massa id ante. Donec finibus imperdiet mattis. Vivamus nec justo porta, mattis lorem in, semper lacus. Vestibulum ante ipsum primis in faucibus orci luctus et ultrices posuere cubilia curae; Sed laoreet sed nibh et euismod. Quisque in consectetur nisl, in commodo diam. Vestibulum sagittis massa velit, ac mattis eros dignissim non. Sed felis nibh, eleifend sit amet aliquet eu, sodales a nunc. Nulla et neque risus. Orci varius natoque penatibus et magnis dis parturient montes, nascetur ridiculus mus.".to_string();
         let MESSAGE_2 = "Ut rutrum libero ac ipsum tincidunt, sit amet tristique erat volutpat. Praesent rhoncus euismod velit eu interdum. In molestie faucibus bibendum. Nulla mollis tristique lorem, eget efficitur leo rhoncus a. Sed commodo arcu maximus metus malesuada lacinia. Morbi suscipit, sem id maximus congue, nulla diam rhoncus lacus, eget eleifend sapien lorem sed enim. Suspendisse porta nisi et suscipit congue. Suspendisse feugiat nisl id nisi scelerisque, vel convallis risus tincidunt. Etiam at tempus risus.".to_string();
+        const PDR: f32 = 0.9;
 
         // Create chat 1 client
         let (message_sender_tx_1, message_sender_rx_1) = unbounded();
@@ -1100,7 +1114,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             controller_recv_rx_1,
             packet_recv_rx_1.clone(),
             packet_send_1,
-            0.0,
+            PDR,
         );
         let drone_1_handle = thread::spawn(move || drone_1.run());
         controller_recv_tx_1
@@ -1276,23 +1290,25 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
     #[test]
     fn test_dropped_request() {
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const SERVER_ID: NodeId = 72;
+        const PDR: f32 = 0.9;
+
         // Create browser
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
 
         // Create client channels
-        const CLIENT_ID: NodeId = 70;
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
 
         // Create drone 1 channels
-        const DRONE_1_ID: NodeId = 71;
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
         let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
         let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
 
         // Create server channels
-        const SERVER_ID: NodeId = 72;
         let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
         let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
         let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
@@ -1318,7 +1334,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             controller_recv_rx_1,
             packet_recv_rx_1.clone(),
             packet_send_1,
-            0.9,
+            PDR,
         );
         let handle_1 = thread::spawn(move || drone_1.run());
         controller_recv_tx_1
@@ -1373,7 +1389,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // Crash client
-        thread::sleep(Duration::from_millis(1000));
+        thread::sleep(Duration::from_millis(100));
         command_recv_tx_client.send(ClientCommand::Crash);
 
         assert!(client_handle.join().is_ok());
