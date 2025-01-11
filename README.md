@@ -8,7 +8,7 @@ The project is subdivided into three crates:
 - `browser/`: The GUI for the browser client, supports hypertext and image formats
 - `chat/`: The GUI for the chat client, supports registration and direct messaging
 
-# Building
+## Building
 
 ```
 git clone git@github.com:RustRoveri/rust-roveri-client
