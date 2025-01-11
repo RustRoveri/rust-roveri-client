@@ -5,6 +5,7 @@ use eframe::App;
 use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
 use regex::Regex;
+use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
@@ -16,7 +17,6 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use rust_roveri_api::ContentRequest;
 
 use crate::undo_stack::UndoStack;
 
@@ -53,27 +53,42 @@ impl Browser {
         }
     }
 
-    fn send_content_request(&mut self) -> Box<dyn BrowserPage> {
+    fn visit(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
-            return IdlePage::new();
-        }
-
-        let Some((id, content)) = self.query.split_once('/') else {
-            return ErrorPage::new(
-                "Malformed address, the address should be formatted like this <NodeId>/<ContentName>"
+            IdlePage::new()
+        } else if let Some((id, content)) = self.query.split_once('/') {
+            let Ok(id) = id.parse::<NodeId>() else {
+                return ErrorPage::new(format!(
+                    "Malformed address, {} is not a valid <NodeId>",
+                    id,
+                ));
+            };
+            self.send_content_request(id, content.to_string())
+        } else if let Ok(id) = self.query.parse::<NodeId>() {
+            self.send_list_request(id)
+        } else {
+            ErrorPage::new(
+                "Malformed address, the address should either be a <NodeId> or a <NodeId>/<ContentName>"
                 .to_string(),
-            );
-        };
+            )
+        }
+    }
 
-        let Ok(id) = id.parse::<NodeId>() else {
-            return ErrorPage::new(format!("{} is not a <NodeId>", id));
-        };
-
-        let Ok(address) = to_allocvec(&ContentRequest::Content(content.to_string())) else {
+    fn send_content_request(&mut self, id: NodeId, content: ContentName) -> Box<dyn BrowserPage> {
+        let Ok(bytes) = to_allocvec(&ContentRequest::Content(content)) else {
             return ErrorPage::new("Could not serialize the specified <ContentName>".to_string());
         };
 
-        self.message_sender.send((id, address));
+        self.message_sender.send((id, bytes));
+        LoadingPage::new()
+    }
+
+    fn send_list_request(&mut self, id: NodeId) -> Box<dyn BrowserPage> {
+        let Ok(bytes) = to_allocvec(&ContentRequest::List) else {
+            return ErrorPage::new("Could not serialize the specified <ContentName>".to_string());
+        };
+
+        self.message_sender.send((id, bytes));
         LoadingPage::new()
     }
 
@@ -183,7 +198,7 @@ impl App for Browser {
             match event {
                 BrowserEvent::Visit(query) => {
                     self.query = query;
-                    self.page = self.send_content_request();
+                    self.page = self.visit();
                 }
                 BrowserEvent::UndoStack(query) => {
                     self.undo_stack.push(query);
@@ -383,6 +398,6 @@ impl BrowserPage for AudioPage {
     }
 }
 
-fn query(server: NodeId, address: &ContentName) -> Query {
-    format!("{}/{}", server, address)
+fn query(server: NodeId, content: &ContentName) -> Query {
+    format!("{}/{}", server, content)
 }
