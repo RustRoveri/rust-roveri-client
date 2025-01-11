@@ -367,14 +367,6 @@ impl Client {
         }
     }
 
-    fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
-        (session_id, ack.fragment_index)
-    }
-
-    fn div_up(a: usize, b: usize) -> usize {
-        (a + (b - 1)) / b
-    }
-
     fn send_message(&mut self, dst: NodeId, data: Vec<u8>) {
         let total_n_fragments = Self::div_up(data.len(), FRAGMENT_DSIZE) as u64;
         data.chunks(FRAGMENT_DSIZE)
@@ -399,8 +391,16 @@ impl Client {
         let _ = self.session_id.wrapping_add(1);
     }
 
+    fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
+        (session_id, ack.fragment_index)
+    }
+
     pub fn get_servers(&self) -> Vec<NodeId> {
         self.topology.get_servers(self.id)
+    }
+
+    fn div_up(a: usize, b: usize) -> usize {
+        (a + (b - 1)) / b
     }
 }
 
