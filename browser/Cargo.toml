@@ -10,8 +10,10 @@ postcard.workspace = true
 rust-roveri-api.workspace = true
 eframe.workspace = true
 log.workspace = true
-server = { git = "ssh://git@github.com/RustRoveri/server.git" }
-rust-roveri = { git = "ssh://git@github.com/RustRoveri/rust-roveri.git" }
 client = { path = "../client" }
 image = "0.25.5"
 regex = "1.11.1"
+
+[dev-dependencies]
+server = { git = "ssh://git@github.com/RustRoveri/server.git" }
+rust-roveri = { git = "ssh://git@github.com/RustRoveri/rust-roveri.git" }
