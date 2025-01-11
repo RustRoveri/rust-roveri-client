@@ -98,13 +98,19 @@ impl Client {
 
                 default => {
                     if let Ok(attempt) = self.fragments_pend.remove() {
-                        //println!("ATTEMPT {}", attempt.fragment.fragment_index);
-                        self.fragments_sent.insert((attempt.session_id, attempt.fragment.fragment_index), attempt.clone());
-                        self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
+                        self.handle_attempt(attempt);
                     }
                 }
             );
         }
+    }
+
+    fn handle_attempt(&mut self, attempt: FragmentAttempt) {
+        self.fragments_sent.insert(
+            (attempt.session_id, attempt.fragment.fragment_index),
+            attempt.clone(),
+        );
+        self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
     }
 
     fn handle_command(&mut self, command: ClientCommand) {
