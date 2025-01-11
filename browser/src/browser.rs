@@ -20,8 +20,6 @@ use wg_2024::packet::{
 
 use crate::undo_stack::UndoStack;
 
-type Query = String;
-
 enum BrowserEvent {
     Visit(Query),
     UndoStack(Query),
@@ -55,17 +53,15 @@ impl Browser {
 
     fn visit(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
-            IdlePage::new()
-        } else if let Some((id, content)) = self.query.split_once('/') {
-            let Ok(id) = id.parse::<NodeId>() else {
-                return ErrorPage::new(format!(
-                    "Malformed address, {} is not a valid <NodeId>",
-                    id,
-                ));
-            };
-            self.send_content_request(id, content.to_string())
+            LoadingPage::new()
         } else if let Ok(id) = self.query.parse::<NodeId>() {
-            self.send_list_request(id)
+            self.send_request(id, ContentRequest::List)
+        } else if let Some((id, content)) = self.query.split_once('/') {
+            if let Ok(id) = id.parse::<NodeId>() {
+                self.send_request(id, ContentRequest::Content(content.to_string()))
+            } else {
+                ErrorPage::new(format!("Malformed address, {} is not a valid <NodeId>", id,))
+            }
         } else {
             ErrorPage::new(
                 "Malformed address, the address should either be a <NodeId> or a <NodeId>/<ContentName>"
@@ -74,18 +70,9 @@ impl Browser {
         }
     }
 
-    fn send_content_request(&mut self, id: NodeId, content: ContentName) -> Box<dyn BrowserPage> {
-        let Ok(bytes) = to_allocvec(&ContentRequest::Content(content)) else {
-            return ErrorPage::new("Could not serialize the specified <ContentName>".to_string());
-        };
-
-        self.message_sender.send((id, bytes));
-        LoadingPage::new()
-    }
-
-    fn send_list_request(&mut self, id: NodeId) -> Box<dyn BrowserPage> {
-        let Ok(bytes) = to_allocvec(&ContentRequest::List) else {
-            return ErrorPage::new("Could not serialize the specified <ContentName>".to_string());
+    fn send_request(&mut self, id: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
+        let Ok(bytes) = to_allocvec(&request) else {
+            return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
 
         self.message_sender.send((id, bytes));
@@ -397,6 +384,8 @@ impl BrowserPage for AudioPage {
         });
     }
 }
+
+type Query = String;
 
 fn query(server: NodeId, content: &ContentName) -> Query {
     format!("{}/{}", server, content)
