@@ -1010,6 +1010,13 @@ mod tests {
 
     #[test]
     fn test_chat_request() {
+        // Topology:
+        // c1 ---
+        //       \
+        //        d1 --- s1
+        //       /
+        // c2 ---
+
         const CLIENT_1_ID: NodeId = 71;
         const CLIENT_2_ID: NodeId = 72;
         const DRONE_1_ID: NodeId = 73;
