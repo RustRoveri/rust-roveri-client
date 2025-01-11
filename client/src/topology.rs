@@ -41,7 +41,7 @@ impl Topology {
         self.graph[v_index].insert(u_id);
     }
 
-    // O(n)
+    // O(logn)
     pub fn remove_edge(&mut self, u_id: NodeId, v_id: NodeId) {
         self.graph[u_id as usize].remove(&v_id);
         self.graph[v_id as usize].remove(&u_id);
@@ -55,7 +55,7 @@ impl Topology {
         self.dropcount.fill(0);
     }
 
-    // O(n + m) = O(n^2)
+    // O(n + m)
     pub fn bfs_poisoned(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         let mut queue = VecDeque::<NodeId>::new();
         let mut visited = [false; NETWORK_SIZE];
@@ -64,22 +64,23 @@ impl Topology {
         visited[src as usize] = true;
 
         while let Some(mut u) = queue.pop_front() {
-            if u == dst {
-                let mut hops = Vec::from([u]);
-                while let Some(parent) = parents[u as usize] {
-                    hops.push(parent);
-                    u = parent;
-                }
-                return Some(hops.into_iter().rev().collect());
-            }
-
             for &v in self.graph[u as usize].iter() {
-                if !visited[v as usize]
+                if v == dst {
+                    parents[v as usize] = Some(u);
+                    let mut hops = Vec::from([v]);
+                    let mut curr = v;
+                    while let Some(parent) = parents[curr as usize] {
+                        hops.push(parent);
+                        curr = parent;
+                    }
+                    return Some(hops.into_iter().rev().collect());
+                } else if !visited[v as usize]
                     && !self.poisoned[v as usize]
+                    && matches!(self.types[v as usize], NodeType::Drone)
                 {
                     visited[v as usize] = true;
                     parents[v as usize] = Some(u);
-                    queue.push_back(v);
+                    let _ = queue.push_back(v);
                 }
             }
         }
@@ -87,6 +88,7 @@ impl Topology {
         None
     }
 
+    // O(n + m)
     pub fn bfs(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         let mut queue = CircularBuffer::new(NETWORK_SIZE);
         let mut visited = [false; NETWORK_SIZE];
@@ -95,17 +97,18 @@ impl Topology {
         visited[src as usize] = true;
 
         while let Ok(mut u) = queue.remove() {
-            if u == dst {
-                let mut hops = Vec::from([u]);
-                while let Some(parent) = parents[u as usize] {
-                    hops.push(parent);
-                    u = parent;
-                }
-                return Some(hops.into_iter().rev().collect());
-            }
-
             for &v in self.graph[u as usize].iter() {
-                if !visited[v as usize] {
+                if v == dst {
+                    parents[v as usize] = Some(u);
+                    let mut hops = Vec::from([v]);
+                    let mut curr = v;
+                    while let Some(parent) = parents[curr as usize] {
+                        hops.push(parent);
+                        curr = parent;
+                    }
+                    return Some(hops.into_iter().rev().collect());
+                } else if !visited[v as usize] && matches!(self.types[v as usize], NodeType::Drone)
+                {
                     visited[v as usize] = true;
                     parents[v as usize] = Some(u);
                     let _ = queue.add(v);
@@ -210,5 +213,86 @@ impl Display for Topology {
             }
         }
         write!(fmt, "{}", result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::topology::Topology;
+    use queues::CircularBuffer;
+    use queues::IsQueue;
+    use std::collections::BTreeSet;
+    use std::collections::VecDeque;
+    use wg_2024::network::NodeId;
+    use wg_2024::packet::NodeType;
+
+    #[test]
+    fn test_bfs_normal() {
+        // Topology:
+        //
+        //   d3
+        //  /  \
+        // c    d2 --- d4 --- s
+        //  \  /
+        //   d1
+
+        const CLIENT_ID: NodeId = 1;
+        const DRONE_1_ID: NodeId = 2;
+        const DRONE_2_ID: NodeId = 3;
+        const DRONE_3_ID: NodeId = 4;
+        const DRONE_4_ID: NodeId = 5;
+        const SERVER_ID: NodeId = 6;
+
+        const CLIENT: (NodeId, NodeType) = (CLIENT_ID, NodeType::Client);
+        const DRONE_1: (NodeId, NodeType) = (DRONE_1_ID, NodeType::Drone);
+        const DRONE_2: (NodeId, NodeType) = (DRONE_2_ID, NodeType::Drone);
+        const DRONE_3: (NodeId, NodeType) = (DRONE_3_ID, NodeType::Drone);
+        const DRONE_4: (NodeId, NodeType) = (DRONE_4_ID, NodeType::Drone);
+        const SERVER: (NodeId, NodeType) = (SERVER_ID, NodeType::Server);
+
+        let mut topology = Topology::new();
+        topology.insert_edge(CLIENT, DRONE_1);
+        topology.insert_edge(DRONE_1, DRONE_2);
+        topology.insert_edge(DRONE_2, DRONE_3);
+        topology.insert_edge(DRONE_3, CLIENT);
+        topology.insert_edge(DRONE_2, DRONE_4);
+        topology.insert_edge(DRONE_4, SERVER);
+
+        let route = topology.bfs_poisoned(CLIENT_ID, SERVER_ID);
+        assert_eq!(
+            route,
+            Some(vec![
+                CLIENT_ID, DRONE_1_ID, DRONE_2_ID, DRONE_4_ID, SERVER_ID
+            ])
+        );
+    }
+
+    #[test]
+    fn test_bfs_server_avoidance() {
+        // Topology:
+        //   --- s2 (4)
+        //  /
+        // d (3) ---
+        //          \
+        //           s1 (2) [This link should block our packet]
+        //          /
+        // c (1) ---
+
+        const CLIENT_ID: NodeId = 1;
+        const SERVER_1_ID: NodeId = 2;
+        const DRONE_ID: NodeId = 3;
+        const SERVER_2_ID: NodeId = 4;
+
+        const CLIENT: (NodeId, NodeType) = (CLIENT_ID, NodeType::Client);
+        const SERVER_1: (NodeId, NodeType) = (SERVER_1_ID, NodeType::Server);
+        const DRONE: (NodeId, NodeType) = (DRONE_ID, NodeType::Drone);
+        const SERVER_2: (NodeId, NodeType) = (SERVER_2_ID, NodeType::Server);
+
+        let mut topology = Topology::new();
+        topology.insert_edge(CLIENT, SERVER_1);
+        topology.insert_edge(SERVER_1, DRONE);
+        topology.insert_edge(DRONE, SERVER_2);
+
+        assert_eq!(topology.bfs_poisoned(CLIENT_ID, DRONE_ID), None);
     }
 }
