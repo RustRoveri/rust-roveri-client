@@ -113,20 +113,30 @@ impl Browser {
 
     /// Sends a `ContentRequest`
     ///
+    /// # Arguments
+    ///
+    /// - `server`: the id of the destination server
+    /// - `request`: the request to forward
+    ///
     /// # Returns
     ///
     /// Returns a new page generated based on the result of the conversion of
     /// the request to bytes
-    fn send_request(&mut self, id: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
+    fn send_request(&mut self, server: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
         let Ok(bytes) = to_allocvec(&request) else {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
 
-        self.message_sender.send((id, bytes));
+        self.message_sender.send((server, bytes));
         LoadingPage::new()
     }
 
     /// Handles a response received by the client
+    ///
+    /// # Arguments
+    ///
+    /// - `server`: the id of the source server
+    /// - `response`: the received response bytes
     ///
     /// # Returns
     ///
@@ -136,7 +146,7 @@ impl Browser {
             match response {
                 ContentResponse::List(names) => ListPage::new(server, names),
                 ContentResponse::Content(name, content_type, bytes) => match content_type {
-                    ContentType::Text => self.handle_text_response(server, name, bytes),
+                    ContentType::Text => self.handle_text_response(name, bytes),
                     ContentType::Image => self.handle_image_response(name, bytes),
                     ContentType::Audio => self.handle_audio_response(name, bytes),
                 },
@@ -157,13 +167,17 @@ impl Browser {
 
     /// Handles a text response
     ///
+    /// # Arguments
+    ///
+    /// - `name`: the name of the received text file
+    /// - `bytes`: the byte data of the text content
+    ///
     /// # Returns
     ///
     /// Returns a `TextPage` if the content is parsable, otherwise it returns
     /// an `ErrorPage`
     fn handle_text_response(
         &self,
-        server: NodeId,
         name: ContentName,
         bytes: Vec<u8>,
     ) -> Box<dyn BrowserPage> {
@@ -179,13 +193,18 @@ impl Browser {
                 }
             }
             tokens.push(Token::Text(text[start..].to_string()));
-            TextPage::new(server, name, tokens)
+            TextPage::new(name, tokens)
         } else {
             ErrorPage::new("Malformed text content".to_string())
         }
     }
 
     /// Handles an image response
+    ///
+    /// # Arguments
+    ///
+    /// - `name`: the name of the received image file
+    /// - `bytes`: the byte data of the image content
     ///
     /// # Returns
     ///
@@ -203,6 +222,11 @@ impl Browser {
     }
 
     /// Handles an audio response
+    ///
+    /// # Arguments
+    ///
+    /// - `name`: the name of the received audio file
+    /// - `bytes`: the byte data of the audio content
     ///
     /// # Returns
     ///
@@ -367,15 +391,13 @@ impl BrowserPage for ListPage {
 /// is received
 #[derive(Clone)]
 struct TextPage {
-    server: NodeId,
     name: ContentName,
     tokens: Vec<Token>,
 }
 
 impl TextPage {
-    fn new(server: NodeId, name: ContentName, tokens: Vec<Token>) -> Box<dyn BrowserPage> {
+    fn new(name: ContentName, tokens: Vec<Token>) -> Box<dyn BrowserPage> {
         Box::new(TextPage {
-            server,
             name,
             tokens,
         })
