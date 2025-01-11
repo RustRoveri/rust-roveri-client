@@ -56,7 +56,7 @@ impl Topology {
     }
 
     // O(n + m) = O(n^2)
-    pub fn bfs_without(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
+    pub fn bfs_poisoned(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         let mut queue = VecDeque::<NodeId>::new();
         let mut visited = [false; NETWORK_SIZE];
         let mut parents = [None; NETWORK_SIZE];

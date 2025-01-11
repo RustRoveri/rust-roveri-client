@@ -20,24 +20,60 @@ use wg_2024::packet::{
 
 use crate::undo_stack::UndoStack;
 
+/// An event that represents an action that is to be performed by the browser
+/// ui
 enum BrowserEvent {
+    /// Perform a request based on the address specified in the contained query
     Visit(Query),
+
+    /// Push a query into the undo stack (performed when visiting a new page)
     UndoStack(Query),
+
+    /// Display a page in the ui
     SetPage(Box<dyn BrowserPage>),
 }
 
+/// Event queue consumed inside the event loop
 type BrowserEvents = VecDeque<BrowserEvent>;
 
-pub struct Browser {
-    message_sender: Sender<GuiMessage>,
-    message_receiver: Receiver<GuiMessage>,
-    query: Query,
-    page: Box<dyn BrowserPage>,
-    events: BrowserEvents,
-    undo_stack: UndoStack,
+/// Type of a browser query
+type Query = String;
+
+/// Creates a query
+///
+/// # Arguments
+///
+/// - `server`: the id of the server
+/// - `content`: the name of the content that is to be requested
+///
+/// # Returns
+///
+/// A new `Query`
+fn query(server: NodeId, content: &ContentName) -> Query {
+    format!("{}/{}", server, content)
 }
 
-const BUFFER_LEN: usize = 1024;
+/// The browser application
+pub struct Browser {
+    /// The channel handle that is used to send data to the low level client
+    message_sender: Sender<GuiMessage>,
+
+    /// The channel handle that is used to retrieve data from the low level
+    /// client
+    message_receiver: Receiver<GuiMessage>,
+
+    /// The current query that is used to specify the target of the request
+    query: Query,
+
+    /// The current page and its state
+    page: Box<dyn BrowserPage>,
+
+    /// The queue of browser events
+    events: BrowserEvents,
+
+    /// The stack of previous and next queries that are issued
+    undo_stack: UndoStack,
+}
 
 impl Browser {
     pub fn new(message_sender: Sender<GuiMessage>, message_receiver: Receiver<GuiMessage>) -> Self {
@@ -51,6 +87,11 @@ impl Browser {
         }
     }
 
+    /// Send a ContentRequest for the address specified by `self.query`
+    ///
+    /// # Returns
+    ///
+    /// Returns a new page generated based on the parsing of the query
     fn visit(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
             LoadingPage::new()
@@ -70,6 +111,12 @@ impl Browser {
         }
     }
 
+    /// Sends a `ContentRequest`
+    ///
+    /// # Returns
+    ///
+    /// Returns a new page generated based on the result of the conversion of
+    /// the request to bytes
     fn send_request(&mut self, id: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
         let Ok(bytes) = to_allocvec(&request) else {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
@@ -79,6 +126,11 @@ impl Browser {
         LoadingPage::new()
     }
 
+    /// Handles a response received by the client
+    ///
+    /// # Returns
+    ///
+    /// Returns a new page generated based on response received
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(response) = from_bytes::<ContentResponse>(&response) {
             match response {
@@ -103,41 +155,65 @@ impl Browser {
         }
     }
 
+    /// Handles a text response
+    ///
+    /// # Returns
+    ///
+    /// Returns a `TextPage` if the content is parsable, otherwise it returns
+    /// an `ErrorPage`
     fn handle_text_response(
         &self,
         server: NodeId,
         name: ContentName,
         bytes: Vec<u8>,
     ) -> Box<dyn BrowserPage> {
-        let text = String::from_utf8(bytes.to_vec()).unwrap();
-        let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
-        let mut tokens = Vec::new();
-        let mut start = 0;
-        for caps in re.captures_iter(&text) {
-            if let Some(needle) = caps.get(1) {
-                tokens.push(Token::Text(text[start..needle.start() - 1].to_string()));
-                tokens.push(Token::Link(needle.as_str().to_string()));
-                start = needle.end() + 1;
+        if let Ok(text) = String::from_utf8(bytes.to_vec()) {
+            let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
+            let mut tokens = Vec::new();
+            let mut start = 0;
+            for caps in re.captures_iter(&text) {
+                if let Some(needle) = caps.get(1) {
+                    tokens.push(Token::Text(text[start..needle.start() - 1].to_string()));
+                    tokens.push(Token::Link(needle.as_str().to_string()));
+                    start = needle.end() + 1;
+                }
             }
+            tokens.push(Token::Text(text[start..].to_string()));
+            TextPage::new(server, name, tokens)
+        } else {
+            ErrorPage::new("Malformed text content".to_string())
         }
-        tokens.push(Token::Text(text[start..].to_string()));
-        TextPage::new(server, name, tokens)
     }
 
+    /// Handles an image response
+    ///
+    /// # Returns
+    ///
+    /// Returns an `ImagePage` if the content is parsable, otherwise it returns
+    /// an `ErrorPage`
     fn handle_image_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
-        let image = image::load_from_memory(&bytes).unwrap();
-        let size = [image.width() as usize, image.height() as usize];
-        let pixels = image.to_rgba8().into_raw();
-        let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-        ImagePage::new(name, color_image)
+        if let Ok(image) = image::load_from_memory(&bytes) {
+            let size = [image.width() as usize, image.height() as usize];
+            let pixels = image.to_rgba8().into_raw();
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
+            ImagePage::new(name, color_image)
+        } else {
+            ErrorPage::new("Malformed image content".to_string())
+        }
     }
 
+    /// Handles an audio response
+    ///
+    /// # Returns
+    ///
+    /// Unimplemented, returns an `ErrorPage`
     fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
 }
 
 impl App for Browser {
+    /// Updates the ui of the browser
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Draw search bar
         egui::TopBottomPanel::top("Search bar").show(ctx, |ui| {
@@ -198,10 +274,12 @@ impl App for Browser {
     }
 }
 
+/// A trait for browser pages that implement different types of media
 trait BrowserPage {
     fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context);
 }
 
+/// The browser welcome page
 #[derive(Clone)]
 struct IdlePage {}
 
@@ -219,6 +297,7 @@ impl BrowserPage for IdlePage {
     }
 }
 
+/// The page displayed after a request is sent, displays a spinner
 #[derive(Clone)]
 struct LoadingPage {}
 
@@ -236,6 +315,7 @@ impl BrowserPage for LoadingPage {
     }
 }
 
+/// The page displayed when an error occurs
 #[derive(Clone)]
 struct ErrorPage {
     message: String,
@@ -256,6 +336,7 @@ impl BrowserPage for ErrorPage {
     }
 }
 
+/// The page displayed when a `List` response is received
 #[derive(Clone)]
 struct ListPage {
     server: NodeId,
@@ -282,6 +363,8 @@ impl BrowserPage for ListPage {
     }
 }
 
+/// The page displayed when a `Content` response with the type of `ContentText`
+/// is received
 #[derive(Clone)]
 struct TextPage {
     server: NodeId,
@@ -299,6 +382,8 @@ impl TextPage {
     }
 }
 
+/// Represents an element of a sequence of tokens that are to be displayed by
+/// the `TextPage` in different formats
 #[derive(Clone)]
 enum Token {
     Text(String),
@@ -331,6 +416,8 @@ impl BrowserPage for TextPage {
     }
 }
 
+/// The page displayed when a `Content` response with the type of `ContentMedia`
+/// is received
 #[derive(Clone)]
 struct ImagePage {
     name: ContentName,
@@ -366,6 +453,7 @@ impl BrowserPage for ImagePage {
     }
 }
 
+/// Unimplemented, this page is never displayed
 #[derive(Clone)]
 struct AudioPage {
     server: NodeId,
@@ -383,10 +471,4 @@ impl BrowserPage for AudioPage {
             ui.heading("Audio page not yet implemented");
         });
     }
-}
-
-type Query = String;
-
-fn query(server: NodeId, content: &ContentName) -> Query {
-    format!("{}/{}", server, content)
 }

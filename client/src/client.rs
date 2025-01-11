@@ -251,7 +251,7 @@ impl Client {
     }
 
     fn send_fragment(&mut self, fragment: Fragment, dst: NodeId, session_id: SessionId) {
-        if let Some(hops) = self.topology.bfs_without(self.id, dst) {
+        if let Some(hops) = self.topology.bfs_poisoned(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
             let pack_type = PacketType::MsgFragment(fragment);
