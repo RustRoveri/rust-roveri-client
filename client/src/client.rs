@@ -282,12 +282,12 @@ impl Client {
                 session_id,
                 fragment,
             });
-            self.topology.clear();
             self.begin_flood_request();
         }
     }
 
     fn begin_flood_request(&mut self) {
+        self.topology.clear();
         if let Some(first) = self.drones.get_first() {
             self.send_packet_to_sender(self.get_flood_request(), first);
             self.flood_id += 1;
