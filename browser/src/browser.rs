@@ -76,6 +76,16 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// Creates a Browser
+    ///
+    /// # Arguments
+    ///
+    /// - `message_sender`: the interface used to send messages to the client
+    /// - `message_receiver`: the interface used to receive messages from the client
+    ///
+    /// # Returns
+    ///
+    /// Returns a new Browser
     pub fn new(message_sender: Sender<GuiMessage>, message_receiver: Receiver<GuiMessage>) -> Self {
         Self {
             message_sender,
