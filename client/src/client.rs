@@ -77,17 +77,20 @@ impl Client {
             select_biased!(
                 recv(self.packet_receiver) -> packet => {
                     if let Ok(packet) = packet {
+                        //println!("PACKET");
                         self.handle_packet(packet);
                     }
                 }
 
                 recv(self.command_receiver) -> command => {
                     if let Ok(command) = command {
+                        //println!("COMMAND");
                         self.handle_command(command);
                     }
                 }
 
                 recv(self.message_receiver) -> message => {
+                    //println!("MESSAGE");
                     if let Ok((dst, data)) = message {
                         self.send_message(dst, data);
                     }
@@ -95,6 +98,8 @@ impl Client {
 
                 default => {
                     if let Ok(attempt) = self.fragments_pend.remove() {
+                        //println!("ATTEMPT {}", attempt.fragment.fragment_index);
+                        self.fragments_sent.insert((attempt.session_id, attempt.fragment.fragment_index), attempt.clone());
                         self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
                     }
                 }
@@ -195,7 +200,6 @@ impl Client {
                 // This also clears the dropcount and the poisoned.
                 info!("Client received ErrorInRouting (malformed packet may have been created)");
                 self.begin_flood_request();
-                self.topology.clear();
             }
 
             NackType::DestinationIsDrone => {
@@ -206,7 +210,6 @@ impl Client {
                     "Client received DestinationIsDrone (malformed packet may have been created)"
                 );
                 self.begin_flood_request();
-                self.topology.clear();
             }
 
             NackType::Dropped => {
@@ -267,11 +270,13 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else {
+            //println!("FAILED BFS WITHOUT");
             let _ = self.fragments_pend.add(FragmentAttempt {
                 dst,
                 session_id,
                 fragment,
             });
+            self.topology.clear();
             self.begin_flood_request();
         }
     }
@@ -899,9 +904,9 @@ mod tests {
         }
 
         // Crash client
+        thread::sleep(Duration::from_millis(100));
         command_recv_tx_client.send(ClientCommand::Crash);
 
-        thread::sleep(Duration::from_millis(100));
         assert!(client_handle.join().is_ok());
     }
 
@@ -1002,9 +1007,9 @@ mod tests {
         }
 
         // Crash client
+        thread::sleep(Duration::from_millis(100));
         command_recv_tx_client.send(ClientCommand::Crash);
 
-        thread::sleep(Duration::from_millis(100));
         assert!(client_handle.join().is_ok());
     }
 
@@ -1219,8 +1224,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // User 1 logs out
-        let request =
-            ChatRequest::Logout(USERNAME_1.clone());
+        let request = ChatRequest::Logout(USERNAME_1.clone());
         message_sender_tx_1.send((
             SERVER_ID,
             to_allocvec(&request).expect("Could not convert ChatRequest::Logout(...) to bytes"),
@@ -1238,8 +1242,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // User 2 logs out
-        let request =
-            ChatRequest::Logout(USERNAME_2.clone());
+        let request = ChatRequest::Logout(USERNAME_2.clone());
         message_sender_tx_2.send((
             SERVER_ID,
             to_allocvec(&request).expect("Could not convert ChatRequest::Logout(...) to bytes"),
@@ -1257,11 +1260,116 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // Crash clients
+        thread::sleep(Duration::from_millis(100));
         command_recv_tx_client_1.send(ClientCommand::Crash);
         command_recv_tx_client_2.send(ClientCommand::Crash);
 
-        thread::sleep(Duration::from_millis(100));
         assert!(client_1_handle.join().is_ok());
         assert!(client_2_handle.join().is_ok());
+    }
+
+    #[test]
+    fn test_dropped_request() {
+        // Create browser
+        let (message_sender_tx, message_sender_rx) = unbounded();
+        let (message_receiver_tx, message_receiver_rx) = unbounded();
+
+        // Create client channels
+        const CLIENT_ID: NodeId = 70;
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+
+        // Create drone 1 channels
+        const DRONE_1_ID: NodeId = 71;
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+
+        // Create server channels
+        const SERVER_ID: NodeId = 72;
+        let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+        let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
+        let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
+
+        // Create client
+        let mut client = Client::new(
+            CLIENT_ID,
+            packet_recv_rx_client,
+            command_recv_rx_client,
+            message_sender_rx,
+            message_receiver_tx,
+        );
+        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+        let client_handle = thread::spawn(move || {
+            client.run();
+        });
+
+        // Create drone 1
+        let packet_send_1 = HashMap::new();
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            0.9,
+        );
+        let handle_1 = thread::spawn(move || drone_1.run());
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+            ))
+            .expect("Cant add client to drone 1 neighbors");
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cant add client to drone 1 neighbors");
+
+        // Create server
+        let mut server = Server::new(
+            SERVER_ID,
+            command_recv_rx_server,
+            packet_recv_rx_server,
+            event_send_tx_server,
+            ServerType::Chat,
+        );
+        let server_handle = thread::spawn(move || {
+            server.run();
+        });
+        command_recv_tx_server.send(ServerCommand::AddDrone(
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
+        ));
+        command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+
+        // Send register request
+        let USERNAME = "a".repeat(200);
+        let PASSWORD = "b".repeat(200);
+        let request = ChatRequest::Register(USERNAME.clone(), PASSWORD);
+        message_sender_tx.send((
+            SERVER_ID,
+            to_allocvec(&request).expect("Could not convert ChatRequest::Register(...) to bytes"),
+        ));
+
+        // Receive client list
+        let (id, data) = message_receiver_rx
+            .recv()
+            .expect("Client did not receive a ChatResponse");
+        match from_bytes::<ChatResponse>(&data) {
+            Ok(ChatResponse::ClientList(username, usernames)) => {
+                assert_eq!(username, USERNAME);
+                assert_eq!(usernames, vec![USERNAME.clone()]);
+            }
+            _ => panic!("ContentResponse is not a ClientList"),
+        }
+
+        // Crash client
+        thread::sleep(Duration::from_millis(1000));
+        command_recv_tx_client.send(ClientCommand::Crash);
+
+        assert!(client_handle.join().is_ok());
     }
 }

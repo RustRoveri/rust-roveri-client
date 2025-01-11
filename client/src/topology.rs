@@ -65,6 +65,10 @@ impl Topology {
 
         while let Some(mut u) = queue.pop_front() {
             for &v in self.graph[u as usize].iter() {
+                if self.poisoned[v as usize] {
+                    println!("{} poisoned!", v);
+                }
+
                 if v == dst {
                     parents[v as usize] = Some(u);
                     let mut hops = Vec::from([v]);
@@ -128,16 +132,15 @@ impl Topology {
     }
 
     pub fn increase_dropcount(&mut self, hops: Vec<NodeId>) {
+        //println!("INCREASING");
         hops.into_iter()
             .filter(|&id| matches!(self.types[id as usize], NodeType::Drone))
             .for_each(|hop| {
                 let index = hop as usize;
                 match self.dropcount.get_mut(index) {
                     Some(count) => {
-                        if *count < DROP_THRESHOLD - 1 {
-                            *count += 1;
-                            self.poisoned[index] = true;
-                        }
+                        *count += 1;
+                        self.poisoned[index] = *count > DROP_THRESHOLD;
                     }
                     None => panic!("The node id is outside of the u8 bounds"),
                 }
@@ -153,9 +156,7 @@ impl Topology {
                     Some(count) => {
                         if *count > 0 {
                             *count -= 1;
-                            if *count == 0 {
-                                self.poisoned[index] = false;
-                            }
+                            self.poisoned[index] = *count > DROP_THRESHOLD;
                         }
                     }
                     None => panic!("The node id is outside of the u8 bounds"),
