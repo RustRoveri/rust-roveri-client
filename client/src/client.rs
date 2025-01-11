@@ -287,7 +287,6 @@ impl Client {
     }
 
     fn begin_flood_request(&mut self) {
-        self.topology.clear();
         if let Some(first) = self.drones.get_first() {
             self.send_packet_to_sender(self.get_flood_request(), first);
             self.flood_id += 1;
@@ -296,6 +295,7 @@ impl Client {
             self.send_packet_to_sender(self.get_flood_request(), second);
             self.flood_id += 1;
         }
+        self.topology.clear();
         thread::sleep(Duration::from_millis(100));
     }
 
