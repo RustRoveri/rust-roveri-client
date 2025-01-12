@@ -1,8 +1,9 @@
-use crossbeam_channel::unbounded;
+use browser::browser::Browser;
 use client::client::Client;
+use crossbeam_channel::unbounded;
 use crossbeam_channel::{select_biased, Receiver, Sender};
+use eframe::egui;
 use postcard::{from_bytes, to_allocvec};
-use rust_roveri::RustRoveri;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
@@ -11,7 +12,6 @@ use rust_roveri_api::ServerCommand;
 use rust_roveri_api::ServerEvent;
 use rust_roveri_api::ServerType;
 use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
-use server::Server;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,11 +25,11 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use browser::browser::Browser;
-use eframe::egui;
+//use rust_roveri::RustRoveri;
+//use server::Server;
 
 struct MyApp {
-    browser: Browser
+    browser: Browser,
 }
 
 impl eframe::App for MyApp {

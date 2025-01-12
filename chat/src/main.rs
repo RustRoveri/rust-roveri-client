@@ -4,17 +4,24 @@ use crossbeam_channel::unbounded;
 use crossbeam_channel::{select_biased, Receiver, Sender};
 use eframe::egui;
 use log::info;
+use postcard::from_bytes;
 use postcard::to_allocvec;
+use rust_roveri_api::ChatRequest;
+use rust_roveri_api::ChatResponse;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::ServerCommand;
 use rust_roveri_api::ServerEvent;
+use rust_roveri_api::ServerType;
 use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::thread;
+use std::time::Duration;
 use wg_2024::controller::{DroneCommand, DroneEvent};
+use wg_2024::drone::Drone;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
@@ -22,13 +29,6 @@ use wg_2024::packet::{
 };
 //use rust_roveri::RustRoveri;
 //use server::Server;
-use postcard::from_bytes;
-use rust_roveri_api::ChatRequest;
-use rust_roveri_api::ChatResponse;
-use rust_roveri_api::ServerType;
-use std::path::PathBuf;
-use std::time::Duration;
-use wg_2024::drone::Drone;
 
 pub struct MyApp {
     windows: Vec<Chat>,
