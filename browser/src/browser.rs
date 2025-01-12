@@ -91,7 +91,7 @@ impl Browser {
             message_sender,
             message_receiver,
             query: String::new(),
-            page: IdlePage::new(),
+            page: WelcomePage::new(),
             events: VecDeque::new(),
             undo_stack: UndoStack::new(),
         }
@@ -104,7 +104,7 @@ impl Browser {
     /// Returns a new page generated based on the parsing of the query
     fn visit(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
-            LoadingPage::new()
+            WelcomePage::new()
         } else if let Ok(id) = self.query.parse::<NodeId>() {
             self.send_request(id, ContentRequest::List)
         } else if let Some((id, content)) = self.query.split_once('/') {
@@ -186,11 +186,7 @@ impl Browser {
     ///
     /// Returns a `TextPage` if the content is parsable, otherwise it returns
     /// an `ErrorPage`
-    fn handle_text_response(
-        &self,
-        name: ContentName,
-        bytes: Vec<u8>,
-    ) -> Box<dyn BrowserPage> {
+    fn handle_text_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(text) = String::from_utf8(bytes.to_vec()) {
             let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
             let mut tokens = Vec::new();
@@ -244,46 +240,44 @@ impl Browser {
     fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
-}
 
-impl App for Browser {
-    /// Updates the ui of the browser
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Draw search bar
-        egui::TopBottomPanel::top("Search bar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                // Go to previous page
-                if ui.button("Prev").clicked() {
-                    if let Some(query) = self.undo_stack.prev() {
-                        self.events.push_back(BrowserEvent::Visit(query));
-                    }
+    pub fn top_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // Go to previous page
+            if ui.button("Prev").clicked() {
+                if let Some(query) = self.undo_stack.prev() {
+                    self.events.push_back(BrowserEvent::Visit(query));
                 }
+            }
 
-                // Go to next page
-                if ui.button("Next").clicked() {
-                    if let Some(query) = self.undo_stack.next() {
-                        self.events.push_back(BrowserEvent::Visit(query));
-                    }
+            // Go to next page
+            if ui.button("Next").clicked() {
+                if let Some(query) = self.undo_stack.next() {
+                    self.events.push_back(BrowserEvent::Visit(query));
                 }
+            }
 
-                // Search bar
-                let text_edit_id = egui::Id::new("search_bar");
-                ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
-                ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+            // Search bar
+            let text_edit_id = egui::Id::new("search_bar");
+            ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
+            ui.memory_mut(|mem| mem.request_focus(text_edit_id));
 
-                // Search button
-                if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
-                    self.events
-                        .push_back(BrowserEvent::Visit(self.query.clone()));
-                    self.events
-                        .push_back(BrowserEvent::UndoStack(self.query.clone()));
-                }
-            });
+            // Search button
+            if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
+                self.events
+                    .push_back(BrowserEvent::Visit(self.query.clone()));
+                self.events
+                    .push_back(BrowserEvent::UndoStack(self.query.clone()));
+            }
         });
+    }
 
+    pub fn central_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Use dynamic dispatch to show page
-        self.page.ui(&mut self.events, ctx);
+        self.page.ui(&mut self.events, ctx, ui);
+    }
 
+    pub fn handle_events(&mut self) {
         // Try to read messages (add state to queue to maintain the same order)
         if let Ok((server, response)) = self.message_receiver.try_recv() {
             let page = self.handle_response(server, response);
@@ -310,24 +304,22 @@ impl App for Browser {
 
 /// A trait for browser pages that implement different types of media
 trait BrowserPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context);
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui);
 }
 
 /// The browser welcome page
 #[derive(Clone)]
-struct IdlePage {}
+struct WelcomePage {}
 
-impl IdlePage {
+impl WelcomePage {
     fn new() -> Box<dyn BrowserPage> {
-        Box::new(IdlePage {})
+        Box::new(WelcomePage {})
     }
 }
 
-impl BrowserPage for IdlePage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Welcome");
-        });
+impl BrowserPage for WelcomePage {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.heading("Welcome");
     }
 }
 
@@ -342,10 +334,8 @@ impl LoadingPage {
 }
 
 impl BrowserPage for LoadingPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.spinner();
-        });
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.spinner();
     }
 }
 
@@ -362,11 +352,9 @@ impl ErrorPage {
 }
 
 impl BrowserPage for ErrorPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Error");
-            ui.label(&self.message);
-        });
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.heading("Error");
+        ui.label(&self.message);
     }
 }
 
@@ -384,16 +372,14 @@ impl ListPage {
 }
 
 impl BrowserPage for ListPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            for name in self.names.iter() {
-                if ui.link(name).clicked() {
-                    let query = query(self.server, name);
-                    events.push_back(BrowserEvent::Visit(query.clone()));
-                    events.push_back(BrowserEvent::UndoStack(query));
-                }
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+        for name in self.names.iter() {
+            if ui.link(name).clicked() {
+                let query = query(self.server, name);
+                events.push_back(BrowserEvent::Visit(query.clone()));
+                events.push_back(BrowserEvent::UndoStack(query));
             }
-        });
+        }
     }
 }
 
@@ -407,10 +393,7 @@ struct TextPage {
 
 impl TextPage {
     fn new(name: ContentName, tokens: Vec<Token>) -> Box<dyn BrowserPage> {
-        Box::new(TextPage {
-            name,
-            tokens,
-        })
+        Box::new(TextPage { name, tokens })
     }
 }
 
@@ -423,25 +406,23 @@ enum Token {
 }
 
 impl BrowserPage for TextPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    self.tokens.iter().for_each(|token| {
-                        match token {
-                            Token::Text(text) => {
-                                ui.label(text);
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.x = 0.0;
+                self.tokens.iter().for_each(|token| {
+                    match token {
+                        Token::Text(text) => {
+                            ui.label(text);
+                        }
+                        Token::Link(link) => {
+                            if ui.link(link).clicked() {
+                                events.push_back(BrowserEvent::Visit(link.clone()));
+                                events.push_back(BrowserEvent::UndoStack(link.clone()));
                             }
-                            Token::Link(link) => {
-                                if ui.link(link).clicked() {
-                                    events.push_back(BrowserEvent::Visit(link.clone()));
-                                    events.push_back(BrowserEvent::UndoStack(link.clone()));
-                                }
-                            }
-                        };
-                    });
+                        }
+                    };
                 });
             });
         });
@@ -468,7 +449,7 @@ impl ImagePage {
 }
 
 impl BrowserPage for ImagePage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
         if self.texture.is_none() {
             self.texture = Some(ctx.load_texture(
                 "Image",
@@ -477,11 +458,9 @@ impl BrowserPage for ImagePage {
             ));
         }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(texture) = &self.texture {
-                ui.image(texture);
-            }
-        });
+        if let Some(texture) = &self.texture {
+            ui.image(texture);
+        }
     }
 }
 
@@ -498,9 +477,7 @@ impl AudioPage {
 }
 
 impl BrowserPage for AudioPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Audio page not yet implemented");
-        });
+    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.heading("Audio page not yet implemented");
     }
 }
