@@ -40,20 +40,10 @@ type BrowserEvents = VecDeque<BrowserEvent>;
 type Query = String;
 
 /// Creates a query
-///
-/// # Arguments
-///
-/// - `server`: the id of the server
-/// - `content`: the name of the content that is to be requested
-///
-/// # Returns
-///
-/// A new `Query`
 fn query(server: NodeId, content: &ContentName) -> Query {
     format!("{}/{}", server, content)
 }
 
-/// The browser application
 pub struct Browser {
     /// The channel handle that is used to send data to the low level client
     message_sender: Sender<GuiMessage>,
@@ -76,16 +66,7 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Creates a Browser
-    ///
-    /// # Arguments
-    ///
-    /// - `message_sender`: the interface used to send messages to the client
-    /// - `message_receiver`: the interface used to receive messages from the client
-    ///
-    /// # Returns
-    ///
-    /// Returns a new Browser
+    /// Creates a new Browser
     pub fn new(message_sender: Sender<GuiMessage>, message_receiver: Receiver<GuiMessage>) -> Self {
         Self {
             message_sender,
@@ -98,10 +79,6 @@ impl Browser {
     }
 
     /// Send a ContentRequest for the address specified by `self.query`
-    ///
-    /// # Returns
-    ///
-    /// Returns a new page generated based on the parsing of the query
     fn visit(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
             WelcomePage::new()
@@ -121,16 +98,7 @@ impl Browser {
         }
     }
 
-    /// Sends a `ContentRequest`
-    ///
-    /// # Arguments
-    ///
-    /// - `server`: the id of the destination server
-    /// - `request`: the request to forward
-    ///
-    /// # Returns
-    ///
-    /// Returns a new page generated based on the result of the conversion of
+    /// Creates a new page generated based on the result of the conversion of
     /// the request to bytes
     fn send_request(&mut self, server: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
         let Ok(bytes) = to_allocvec(&request) else {
@@ -141,16 +109,8 @@ impl Browser {
         LoadingPage::new()
     }
 
-    /// Handles a response received by the client
-    ///
-    /// # Arguments
-    ///
-    /// - `server`: the id of the source server
-    /// - `response`: the received response bytes
-    ///
-    /// # Returns
-    ///
-    /// Returns a new page generated based on response received
+    /// Handles a response received by the client, returns a new page generated
+    /// based on response received
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(response) = from_bytes::<ContentResponse>(&response) {
             match response {
@@ -175,17 +135,8 @@ impl Browser {
         }
     }
 
-    /// Handles a text response
-    ///
-    /// # Arguments
-    ///
-    /// - `name`: the name of the received text file
-    /// - `bytes`: the byte data of the text content
-    ///
-    /// # Returns
-    ///
-    /// Returns a `TextPage` if the content is parsable, otherwise it returns
-    /// an `ErrorPage`
+    /// Handles a text response, returns a `TextPage` if the content is
+    /// parsable, otherwise it returns an `ErrorPage`
     fn handle_text_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(text) = String::from_utf8(bytes.to_vec()) {
             let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
@@ -205,17 +156,8 @@ impl Browser {
         }
     }
 
-    /// Handles an image response
-    ///
-    /// # Arguments
-    ///
-    /// - `name`: the name of the received image file
-    /// - `bytes`: the byte data of the image content
-    ///
-    /// # Returns
-    ///
-    /// Returns an `ImagePage` if the content is parsable, otherwise it returns
-    /// an `ErrorPage`
+    /// Handles an image response, returns an `ImagePage` if the content is
+    /// parsable, otherwise it returns an `ErrorPage`
     fn handle_image_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(image) = image::load_from_memory(&bytes) {
             let size = [image.width() as usize, image.height() as usize];
@@ -227,21 +169,14 @@ impl Browser {
         }
     }
 
-    /// Handles an audio response
-    ///
-    /// # Arguments
-    ///
-    /// - `name`: the name of the received audio file
-    /// - `bytes`: the byte data of the audio content
-    ///
-    /// # Returns
-    ///
-    /// Unimplemented, returns an `ErrorPage`
+    /// Handles an audio response, unimplemented, returns an `ErrorPage`
     fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
 
-    pub fn top_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    /// Shows the interface for the browser and updates the internal state
+    pub fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        // Draw top bar
         ui.horizontal(|ui| {
             // Go to previous page
             if ui.button("Prev").clicked() {
@@ -270,14 +205,10 @@ impl Browser {
                     .push_back(BrowserEvent::UndoStack(self.query.clone()));
             }
         });
-    }
 
-    pub fn central_panel(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Use dynamic dispatch to show page
         self.page.ui(&mut self.events, ctx, ui);
-    }
 
-    pub fn handle_events(&mut self) {
         // Try to read messages (add state to queue to maintain the same order)
         if let Ok((server, response)) = self.message_receiver.try_recv() {
             let page = self.handle_response(server, response);

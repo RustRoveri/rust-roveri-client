@@ -4,6 +4,7 @@ use crossbeam_channel::unbounded;
 use crossbeam_channel::{select_biased, Receiver, Sender};
 use eframe::egui;
 use postcard::{from_bytes, to_allocvec};
+//use rust_roveri::RustRoveri;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
@@ -12,6 +13,7 @@ use rust_roveri_api::ServerCommand;
 use rust_roveri_api::ServerEvent;
 use rust_roveri_api::ServerType;
 use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
+//use server::Server;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,24 +27,25 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-//use rust_roveri::RustRoveri;
-//use server::Server;
 
 struct MyApp {
     browser: Browser,
 }
 
+impl MyApp {
+    fn new(browser: Browser) -> Self {
+        Self { browser }
+    }
+}
+
 impl eframe::App for MyApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        egui::TopBottomPanel::top("Search bar").show(ctx, |ui| {
-            self.browser.top_panel(ctx, ui);
-        });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            self.browser.central_panel(ctx, ui);
-        });
-
-        self.browser.handle_events();
+        egui::Window::new("Browser")
+            .resizable(true)
+            .collapsible(true)
+            .show(ctx, |ui| {
+                self.browser.ui(ctx, ui);
+            });
     }
 }
 
@@ -51,7 +54,7 @@ fn main() {
     let (message_sender_tx, message_sender_rx) = unbounded();
     let (message_receiver_tx, message_receiver_rx) = unbounded();
     let browser = Browser::new(message_sender_tx.clone(), message_receiver_rx);
-    let my_app = MyApp { browser };
+    let my_app = MyApp::new(browser);
 
     // Create client channels
     const CLIENT_ID: NodeId = 70;
@@ -96,14 +99,14 @@ fn main() {
     //let handle_1 = thread::spawn(move || drone_1.run());
     //controller_recv_tx_1
     //    .send(DroneCommand::AddSender(
-    //            CLIENT_ID,
-    //            packet_recv_tx_client.clone(),
+    //        CLIENT_ID,
+    //        packet_recv_tx_client.clone(),
     //    ))
     //    .expect("Cant add client to drone 1 neighbors");
     //controller_recv_tx_1
     //    .send(DroneCommand::AddSender(
-    //            SERVER_ID,
-    //            packet_recv_tx_server.clone(),
+    //        SERVER_ID,
+    //        packet_recv_tx_server.clone(),
     //    ))
     //    .expect("Cant add client to drone 1 neighbors");
     //
@@ -120,8 +123,8 @@ fn main() {
     //    server.run();
     //});
     //s00.send(ServerCommand::AddDrone(
-    //        DRONE_1_ID,
-    //        packet_recv_tx_1.clone(),
+    //    DRONE_1_ID,
+    //    packet_recv_tx_1.clone(),
     //));
     //s00.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
 
