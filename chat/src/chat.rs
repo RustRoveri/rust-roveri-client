@@ -6,6 +6,7 @@ use eframe::App;
 use postcard::{from_bytes, to_allocvec};
 use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
+use rust_roveri_api::ClientListError;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::LoginError;
@@ -78,6 +79,13 @@ impl Chat {
                     self.page
                         .receive_clients(&mut self.events, server, username, clients);
                 }
+
+                ChatResponse::ClientListFailure(username, error) => match error {
+                    ClientListError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
+                        "User {} is not logged, could not get client list",
+                        username
+                    ))),
+                },
 
                 ChatResponse::RegisterFailure(username, error) => match error {
                     RegisterError::AlreadyRegistered => self.events.push_back(ChatEvent::Error(
