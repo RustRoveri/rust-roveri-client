@@ -37,46 +37,10 @@ enum ChatEvent {
 type ChatEvents = VecDeque<ChatEvent>;
 
 pub struct Chat {
-    windows: Vec<ChatWindow>,
-}
-
-impl Chat {
-    pub fn new() -> Self {
-        Chat {
-            windows: Vec::new(),
-        }
-    }
-
-    pub fn add_client(
-        &mut self,
-        message_sender: Sender<GuiMessage>,
-        message_receiver: Receiver<GuiMessage>,
-    ) {
-        let window = ChatWindow::new(message_sender, message_receiver);
-        self.windows.push(window);
-    }
-}
-
-impl App for Chat {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        for (id, window) in self.windows.iter_mut().enumerate() {
-            let window_ui = egui::Window::new(format!("Chat {}", id))
-                .default_pos(window.position)
-                .resizable(true)
-                .collapsible(true);
-
-            window_ui.show(ctx, |ui| {
-                window.ui(ctx, ui);
-            });
-        }
-    }
-}
-
-pub struct ChatWindow {
     message_sender: Sender<GuiMessage>,
     message_receiver: Receiver<GuiMessage>,
     events: ChatEvents,
-    page: Box<dyn ChatPage + Send>,
+    page: Box<dyn ChatPage>,
     position: egui::Pos2,
 
     // Error message
@@ -84,16 +48,13 @@ pub struct ChatWindow {
     error_show: bool,
 }
 
-const BUFFER_LEN: usize = 1024;
-
-impl ChatWindow {
+impl Chat {
     pub fn new(message_sender: Sender<GuiMessage>, message_receiver: Receiver<GuiMessage>) -> Self {
         Self {
             message_sender,
             message_receiver,
             events: VecDeque::new(),
             page: LoginPage::new(),
-            // page: MessagesPage::new(0, "giovanni".to_string(), "marco".to_string()),
             position: egui::Pos2::new(0.0, 0.0),
             error: String::new(),
             error_show: false,
@@ -105,8 +66,6 @@ impl ChatWindow {
             println!("Sending request {:?} to {}", request, server);
             self.message_sender.send((server, bytes));
         } else {
-            //self.events
-            //    .push_back(ChatEvent::Error(format!("Could not send request: {}", request)));
             self.events
                 .push_back(ChatEvent::Error("Cannot serialize request".to_string()));
         }
@@ -196,7 +155,7 @@ impl ChatWindow {
         }
     }
 
-    fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    pub fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Use dynamic dispatch do draw page
         self.page.ui(&mut self.events, ctx, ui);
 
@@ -249,7 +208,7 @@ impl ChatWindow {
     }
 }
 
-trait ChatPage: Send {
+trait ChatPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui);
 
     fn receive_clients(

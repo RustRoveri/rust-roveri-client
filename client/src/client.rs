@@ -77,20 +77,17 @@ impl Client {
             select_biased!(
                 recv(self.packet_receiver) -> packet => {
                     if let Ok(packet) = packet {
-                        //println!("PACKET");
                         self.handle_packet(packet);
                     }
                 }
 
                 recv(self.command_receiver) -> command => {
                     if let Ok(command) = command {
-                        //println!("COMMAND");
                         self.handle_command(command);
                     }
                 }
 
                 recv(self.message_receiver) -> message => {
-                    //println!("MESSAGE");
                     if let Ok((dst, data)) = message {
                         self.send_message(dst, data);
                     }
@@ -371,6 +368,11 @@ impl Client {
     }
 
     fn send_message(&mut self, dst: NodeId, data: Vec<u8>) {
+        if dst == self.id {
+            info!("Destination is client");
+            return;
+        }
+
         let total_n_fragments = Self::div_up(data.len(), FRAGMENT_DSIZE) as u64;
         data.chunks(FRAGMENT_DSIZE)
             .enumerate()

@@ -8,6 +8,8 @@ use postcard::to_allocvec;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
+use rust_roveri_api::ServerCommand;
+use rust_roveri_api::ServerEvent;
 use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -18,17 +20,50 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use rust_roveri_api::ServerCommand;
-use rust_roveri_api::ServerEvent;
-use rust_roveri::RustRoveri;
-use server::Server;
-use rust_roveri_api::ServerType;
-use wg_2024::drone::Drone;
+//use rust_roveri::RustRoveri;
+//use server::Server;
 use postcard::from_bytes;
-use std::time::Duration;
-use std::path::PathBuf;
 use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
+use rust_roveri_api::ServerType;
+use std::path::PathBuf;
+use std::time::Duration;
+use wg_2024::drone::Drone;
+
+pub struct MyApp {
+    windows: Vec<Chat>,
+}
+
+impl MyApp {
+    pub fn new() -> Self {
+        Self {
+            windows: Vec::new(),
+        }
+    }
+
+    pub fn add_client(
+        &mut self,
+        message_sender: Sender<GuiMessage>,
+        message_receiver: Receiver<GuiMessage>,
+    ) {
+        let window = Chat::new(message_sender, message_receiver);
+        self.windows.push(window);
+    }
+}
+
+impl eframe::App for MyApp {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        for (id, window) in self.windows.iter_mut().enumerate() {
+            let window_ui = egui::Window::new(format!("Chat {}", id))
+                .resizable(true)
+                .collapsible(true);
+
+            window_ui.show(ctx, |ui| {
+                window.ui(ctx, ui);
+            });
+        }
+    }
+}
 
 fn main() {
     // Create chat channels 1
@@ -87,83 +122,50 @@ fn main() {
         client_2.run();
     });
 
-    // Create drone 1
-    let packet_send_1 = HashMap::new();
-    let mut drone_1 = RustRoveri::new(
-        DRONE_1_ID,
-        controller_send_tx_1,
-        controller_recv_rx_1,
-        packet_recv_rx_1.clone(),
-        packet_send_1,
-        0.0,
-    );
-    let handle_1 = thread::spawn(move || drone_1.run());
-    controller_recv_tx_1
-        .send(DroneCommand::AddSender(
-                CLIENT_1_ID,
-                packet_recv_tx_client_1.clone(),
-        ))
-        .expect("Cant add client 1 to drone 1 neighbors");
-    controller_recv_tx_1
-        .send(DroneCommand::AddSender(
-                CLIENT_2_ID,
-                packet_recv_tx_client_2.clone(),
-        ))
-        .expect("Cant add client 2 to drone 1 neighbors");
-    controller_recv_tx_1
-        .send(DroneCommand::AddSender(
-                SERVER_ID,
-                packet_recv_tx_server.clone(),
-        ))
-        .expect("Cant add client to drone 1 neighbors");
+    //// Create drone 1
+    //let packet_send_1 = HashMap::new();
+    //let mut drone_1 = RustRoveri::new(
+    //    DRONE_1_ID,
+    //    controller_send_tx_1,
+    //    controller_recv_rx_1,
+    //    packet_recv_rx_1.clone(),
+    //    packet_send_1,
+    //    0.9,
+    //);
+    //let handle_1 = thread::spawn(move || drone_1.run());
+    //controller_recv_tx_1
+    //    .send(DroneCommand::AddSender(
+    //            CLIENT_1_ID,
+    //            packet_recv_tx_client_1.clone(),
+    //    ))
+    //    .expect("Cant add client 1 to drone 1 neighbors");
+    //controller_recv_tx_1
+    //    .send(DroneCommand::AddSender(
+    //            CLIENT_2_ID,
+    //            packet_recv_tx_client_2.clone(),
+    //    ))
+    //    .expect("Cant add client 2 to drone 1 neighbors");
+    //controller_recv_tx_1
+    //    .send(DroneCommand::AddSender(
+    //            SERVER_ID,
+    //            packet_recv_tx_server.clone(),
+    //    ))
+    //    .expect("Cant add client to drone 1 neighbors");
+    //
+    //// Create server
+    //let mut server = Server::new(SERVER_ID, r01, packet_recv_rx_server, s10, ServerType::Chat);
+    //let server_handle = thread::spawn(move || {
+    //    server.run();
+    //});
+    //s00.send(ServerCommand::AddDrone(
+    //        DRONE_1_ID,
+    //        packet_recv_tx_1.clone(),
+    //));
+    //s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
 
-    // Create server
-    let mut server = Server::new(SERVER_ID, r01, packet_recv_rx_server, s10, ServerType::Chat);
-    let server_handle = thread::spawn(move || {
-        server.run();
-    });
-    s00.send(ServerCommand::AddDrone(
-            DRONE_1_ID,
-            packet_recv_tx_1.clone(),
-    ));
-    s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
-
-    // LIST
-    //let request = ContentRequest::List;
-    //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
-    //let (id, data) = message_receiver_rx.recv().unwrap();
-    //if let Ok(ContentResponse::List(names)) = from_bytes::<ContentResponse>(&data) {
-    //    println!("{:?}", names);
-    //}
-
-    // CONTENT
-    //let request = ContentRequest::Content("ciao.txt".to_string());
-    //message_sender_tx.send((SERVER_ID, to_allocvec(&request).unwrap()));
-    //let (id, data) = message_receiver_rx.recv().unwrap();
-    //if let Ok(ContentResponse::Content(name, ctype, bytes)) =
-    //    from_bytes::<ContentResponse>(&data)
-    //{
-    //    let text = String::from_utf8(bytes.to_vec()).unwrap();
-    //    println!("{}", text);
-    //}
-
-    // REGISTER
-    //let request = ChatRequest::Register("ciao".to_string(), "ciao".to_string());
-    //message_sender_tx_1.send((SERVER_ID, to_allocvec(&request).unwrap()));
-    //let (id, data) = message_receiver_rx_1.recv().unwrap();
-    //if let Ok(response) = from_bytes::<ChatResponse>(&data)
-    //{
-    //    println!("{:?}", response);
-    //}
-
-    //command_recv_tx_client.send(ClientCommand::Crash);
-
-    //thread::sleep(Duration::from_millis(100));
-    //assert!(client_handle.join().is_ok());
-
-    let mut chat = Chat::new();
-    chat.add_client(message_sender_tx_1, message_receiver_rx_1);
-    chat.add_client(message_sender_tx_2, message_receiver_rx_2);
+    let mut my_app = MyApp::new();
+    my_app.add_client(message_sender_tx_1, message_receiver_rx_1);
+    my_app.add_client(message_sender_tx_2, message_receiver_rx_2);
     let options = eframe::NativeOptions::default();
-    eframe::run_native("Chat", options, Box::new(|cc| Ok(Box::new(chat))));
+    eframe::run_native("Chat", options, Box::new(|cc| Ok(Box::new(my_app))));
 }

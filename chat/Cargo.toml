@@ -11,5 +11,7 @@ rust-roveri-api.workspace = true
 eframe.workspace = true
 log.workspace = true
 client = { path = "../client" }
+
+[dev-dependencies]
 server = { git = "ssh://git@github.com/RustRoveri/server.git" }
 rust-roveri = { git = "ssh://git@github.com/RustRoveri/rust-roveri.git" }
