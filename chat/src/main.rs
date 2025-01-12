@@ -54,13 +54,12 @@ impl MyApp {
 impl eframe::App for MyApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         for (id, window) in self.windows.iter_mut().enumerate() {
-            let window_ui = egui::Window::new(format!("Chat {}", id))
+            egui::Window::new(format!("Chat {}", id))
                 .resizable(true)
-                .collapsible(true);
-
-            window_ui.show(ctx, |ui| {
-                window.ui(ctx, ui);
-            });
+                .collapsible(true)
+                .show(ctx, |ui| {
+                    window.ui(ctx, ui);
+                });
         }
     }
 }

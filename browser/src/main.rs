@@ -61,31 +61,31 @@ fn main() {
     let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
     let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
 
-    // Create drone 1 channels
-    const DRONE_1_ID: NodeId = 71;
-    let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
-    let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
-    let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
-
-    // Create server channels
-    const SERVER_ID: NodeId = 72;
-    let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
-    let (s00, r01) = unbounded::<ServerCommand>();
-    let (s10, r11) = unbounded::<ServerEvent>();
-
-    // Create client
-    let mut client = Client::new(
-        CLIENT_ID,
-        packet_recv_rx_client,
-        command_recv_rx_client,
-        message_sender_rx,
-        message_receiver_tx,
-    );
-    client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
-    let client_handle = thread::spawn(move || {
-        client.run();
-    });
-
+    //// Create drone 1 channels
+    //const DRONE_1_ID: NodeId = 71;
+    //let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+    //let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+    //let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+    //
+    //// Create server channels
+    //const SERVER_ID: NodeId = 72;
+    //let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+    //let (s00, r01) = unbounded::<ServerCommand>();
+    //let (s10, r11) = unbounded::<ServerEvent>();
+    //
+    //// Create client
+    //let mut client = Client::new(
+    //    CLIENT_ID,
+    //    packet_recv_rx_client,
+    //    command_recv_rx_client,
+    //    message_sender_rx,
+    //    message_receiver_tx,
+    //);
+    //client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+    //let client_handle = thread::spawn(move || {
+    //    client.run();
+    //});
+    //
     //// Create drone 1
     //let packet_send_1 = HashMap::new();
     //let mut drone_1 = RustRoveri::new(
