@@ -239,14 +239,17 @@ impl Client {
             }
         }
 
-        let Some(attempt) = self
+        if let Some(attempt) = self
             .fragments_sent
             .remove(&(session_id, nack.fragment_index))
-        else {
-            panic!("Could not find attempt");
-        };
-
-        let _ = self.fragments_pend.add(attempt);
+        {
+            let _ = self.fragments_pend.add(attempt);
+        } else {
+            info!(
+                "Could not find attempt ({}, {})",
+                session_id, nack.fragment_index
+            );
+        }
     }
 
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
