@@ -13,6 +13,7 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
+use rust_roveri_api::ClientEvent;
 
 use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
@@ -37,6 +38,7 @@ pub struct Client {
     drones: DronePair,
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
+    event_sender: Sender<ClientEvent>,
     message_receiver: Receiver<GuiMessage>,
     message_sender: Sender<GuiMessage>,
 
@@ -52,6 +54,7 @@ impl Client {
         id: NodeId,
         packet_receiver: Receiver<Packet>,
         command_receiver: Receiver<ClientCommand>,
+        event_sender: Sender<ClientEvent>,
         message_receiver: Receiver<GuiMessage>,
         message_sender: Sender<GuiMessage>,
     ) -> Self {
@@ -63,6 +66,7 @@ impl Client {
             drones: DronePair::new(),
             packet_receiver,
             command_receiver,
+            event_sender,
             message_receiver,
             message_sender,
             fragments_pend: CircularBuffer::new(BUFFER_LEN),
@@ -352,18 +356,24 @@ impl Client {
     }
 
     fn send_packet_to_drone(&self, packet: Packet, id: NodeId) {
-        let Some(sender) = self.drones.get_drone(id) else {
+        if let Some(sender) = self.drones.get_drone(id) {
+            self.send_packet_to_sender(packet, sender);
+        } else {
             panic!("Could not find neighbor with id {}", id);
-        };
-
-        if sender.send(packet).is_err() {
-            panic!("Neighbor {} is disconnected", id);
         }
     }
 
     fn send_packet_to_sender(&self, packet: Packet, sender: &Sender<Packet>) {
-        if sender.send(packet).is_err() {
+        if sender.send(packet.clone()).is_ok() {
+            self.send_client_event(ClientEvent::PacketSent(packet));
+        } else {
             panic!("Failed to send packet");
+        }
+    }
+
+    fn send_client_event(&self, event: ClientEvent) {
+        if self.event_sender.send(event).is_err() {
+            panic!("The controller is disconnected");
         }
     }
 
@@ -396,12 +406,13 @@ impl Client {
         let _ = self.session_id.wrapping_add(1);
     }
 
-    fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
-        (session_id, ack.fragment_index)
+    pub fn get_servers(&mut self) -> Vec<NodeId> {
+        self.begin_flood_request();
+        self.topology.get_servers(self.id)
     }
 
-    pub fn get_servers(&self) -> Vec<NodeId> {
-        self.topology.get_servers(self.id)
+    fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
+        (session_id, ack.fragment_index)
     }
 
     fn div_up(a: usize, b: usize) -> usize {
@@ -435,6 +446,7 @@ mod tests {
     use wg_2024::drone::Drone;
     use wg_2024::network::NodeId;
     use wg_2024::packet::{NodeType, Packet, PacketType};
+    use rust_roveri_api::ClientEvent;
 
     #[test]
     fn test_begin_flood_request_1() {
@@ -455,12 +467,14 @@ mod tests {
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
         let mut client = Client::new(
             CLIENT_ID,
             packet_recv_rx_client,
             command_recv_rx_client,
+            event_send_tx_client,
             message_sender_rx,
             message_receiver_tx,
         );
@@ -629,12 +643,14 @@ mod tests {
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
         let mut client = Client::new(
             CLIENT_ID,
             packet_recv_rx_client,
             command_recv_rx_client,
+            event_send_tx_client,
             message_sender_rx,
             message_receiver_tx,
         );
@@ -642,12 +658,14 @@ mod tests {
         // Create server channels (for now a server is just a client)
         let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
         let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ClientCommand>();
+        let (event_send_tx_server, event_send_rx_server) = unbounded::<ClientEvent>();
         let (message_sender_tx, message_sender_rx) = unbounded();
         let (message_receiver_tx, message_receiver_rx) = unbounded();
         let mut server = Client::new(
             SERVER_ID,
             packet_recv_rx_server,
             command_recv_rx_server,
+            event_send_tx_server,
             message_sender_rx,
             message_receiver_tx,
         );
@@ -835,6 +853,7 @@ mod tests {
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
 
         // Create drone 1 channels
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
@@ -851,6 +870,7 @@ mod tests {
             CLIENT_ID,
             packet_recv_rx_client,
             command_recv_rx_client,
+            event_send_tx_client,
             message_sender_rx,
             message_receiver_tx,
         );
@@ -946,6 +966,7 @@ mod tests {
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
 
         // Create drone 1 channels
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
@@ -962,6 +983,7 @@ mod tests {
             CLIENT_ID,
             packet_recv_rx_client,
             command_recv_rx_client,
+            event_send_tx_client,
             message_sender_rx,
             message_receiver_tx,
         );
@@ -1070,10 +1092,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         // Create client 1 channels
         let (packet_recv_tx_client_1, packet_recv_rx_client_1) = unbounded::<Packet>();
         let (command_recv_tx_client_1, command_recv_rx_client_1) = unbounded::<ClientCommand>();
+        let (event_send_tx_client_1, event_send_rx_client_1) = unbounded::<ClientEvent>();
 
         // Create client 2 channels
         let (packet_recv_tx_client_2, packet_recv_rx_client_2) = unbounded::<Packet>();
         let (command_recv_tx_client_2, command_recv_rx_client_2) = unbounded::<ClientCommand>();
+        let (event_send_tx_client_2, event_send_rx_client_2) = unbounded::<ClientEvent>();
 
         // Create drone 1 channels
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
@@ -1090,6 +1114,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             CLIENT_1_ID,
             packet_recv_rx_client_1,
             command_recv_rx_client_1,
+            event_send_tx_client_1,
             message_sender_rx_1,
             message_receiver_tx_1,
         );
@@ -1103,6 +1128,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             CLIENT_2_ID,
             packet_recv_rx_client_2,
             command_recv_rx_client_2,
+            event_send_tx_client_2,
             message_sender_rx_2,
             message_receiver_tx_2,
         );
@@ -1307,6 +1333,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         // Create client channels
         let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
         let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
 
         // Create drone 1 channels
         let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
@@ -1323,6 +1350,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             CLIENT_ID,
             packet_recv_rx_client,
             command_recv_rx_client,
+            event_send_tx_client,
             message_sender_rx,
             message_receiver_tx,
         );

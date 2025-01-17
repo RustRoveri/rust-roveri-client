@@ -68,7 +68,7 @@ impl Chat {
             self.message_sender.send((server, bytes));
         } else {
             self.events
-                .push_back(ChatEvent::Error("Cannot serialize request".to_string()));
+                .push_back(ChatEvent::Error("Could not serialize request".to_string()));
         }
     }
 
@@ -82,48 +82,48 @@ impl Chat {
 
                 ChatResponse::ClientListFailure(username, error) => match error {
                     ClientListError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
-                        "User {} is not logged, could not get client list",
+                        "User '{}' is not logged, could not get client list",
                         username
                     ))),
                 },
 
                 ChatResponse::RegisterFailure(username, error) => match error {
                     RegisterError::AlreadyRegistered => self.events.push_back(ChatEvent::Error(
-                        format!("User {} already registered", username),
+                        format!("User '{}' already registered", username),
                     )),
                 },
 
                 ChatResponse::LoginFailure(username, error) => {
                     match error {
                         LoginError::NotRegistered => self.events.push_back(ChatEvent::Error(
-                            format!("User {} is not registered", username),
+                            format!("User '{}' is not registered", username),
                         )),
                         LoginError::AlreadyLogged => self.events.push_back(ChatEvent::Error(
-                            format!("User {} is already logged", username),
+                            format!("User '{}' is already logged", username),
                         )),
                         LoginError::WrongPassword => self.events.push_back(ChatEvent::Error(
-                            format!("Wrong password for user {}", username),
+                            format!("Wrong password for user '{}'", username),
                         )),
                     }
                 }
 
                 ChatResponse::LogoutFailure(username, error) => match error {
                     LogoutError::NotRegistered => self.events.push_back(ChatEvent::Error(format!(
-                        "User {} is not registered, could not log out",
+                        "User '{}' is not registered, could not log out",
                         username
                     ))),
                     LogoutError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
-                        "User {} is not logged, could not log out",
+                        "User '{}' is not logged, could not log out",
                         username
                     ))),
                     LogoutError::InvalidNodeId => self.events.push_back(ChatEvent::Error(format!(
-                        "Current <NodeId> does not belong to user {}, could not log out",
-                        username
+                        "Current <NodeId> does not belong to user '{}', could not log out",
+                        username,
                     ))),
                 },
 
                 ChatResponse::LogoutSuccess(username) => {
-                    log::info!("User logged out correctly");
+                    log::info!("User '{}' logged out correctly", username);
                 }
 
                 ChatResponse::Message(username, message) => {
@@ -133,19 +133,19 @@ impl Chat {
                 ChatResponse::MessageFailure(error) => match error {
                     MessageError::RecipientNotLogged(username) => {
                         self.events.push_back(ChatEvent::Error(format!(
-                            "Recipient {} not logged in, could not forward message",
+                            "Recipient '{}' is not logged in, could not forward message",
                             username,
                         )))
                     }
                     MessageError::RecipientNotRegistered(username) => {
                         self.events.push_back(ChatEvent::Error(format!(
-                            "Recipient {} not registered, could not forward message",
+                            "Recipient '{}' is not registered, could not forward message",
                             username,
                         )))
                     }
                     MessageError::SenderNotLogged(username) => {
                         self.events.push_back(ChatEvent::Error(format!(
-                            "Sender {} not logged in, could not send message",
+                            "Sender '{}' is not logged in, could not send message",
                             username,
                         )))
                     }
@@ -157,7 +157,7 @@ impl Chat {
             }
         } else {
             self.events.push_back(ChatEvent::Error(format!(
-                "Malformed response received by <NodeId> {}",
+                "Malformed response received by <NodeId> '{}'",
                 server
             )));
         }
@@ -298,7 +298,7 @@ impl ChatPage for SignupPage {
                 }
             } else {
                 events.push_back(ChatEvent::Error(format!(
-                    "{} is not a <NodeId>",
+                    "<NodeId> '{}' is not valid",
                     self.server
                 )));
             }
@@ -416,7 +416,7 @@ impl ClientsPage {
 
 impl ChatPage for ClientsPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
-        ui.heading(format!("Client list for server {}", self.server));
+        ui.heading(format!("Client list for server '{}'", self.server));
         if ui.button("Log out").clicked() {
             events.push_back(ChatEvent::Logout(self.server, self.username.clone()));
             events.push_back(ChatEvent::SetPage(LoginPage::new()));
@@ -482,7 +482,10 @@ impl MessagesPage {
 
 impl ChatPage for MessagesPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
-        ui.heading(format!("Chatting with {} at {}", &self.dst, &self.server));
+        ui.heading(format!(
+            "Chatting with '{}' at '{}'",
+            &self.dst, &self.server
+        ));
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -557,7 +560,7 @@ impl ChatPage for MessagesPage {
             self.messages.push(Message { me: false, content });
             self.scrolled = false;
         } else {
-            log::info!("Received message from sender {}, ignoring", sender);
+            log::info!("Received message from sender '{}', ignoring", sender);
         }
     }
 }
