@@ -433,6 +433,8 @@ mod tests {
     use rust_roveri_api::ContentRequest;
     use rust_roveri_api::ContentResponse;
     use rust_roveri_api::ContentType;
+    use rust_roveri_api::Request;
+    use rust_roveri_api::Response;
     use rust_roveri_api::ServerCommand;
     use rust_roveri_api::ServerEvent;
     use rust_roveri_api::ServerType;
@@ -1000,18 +1002,18 @@ mod tests {
         command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
 
         // Send list request
-        let request = ContentRequest::List;
+        let request = Request::Content(ContentRequest::List);
         message_sender_tx.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ContentRequest::List to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // Receive list response
         let (id, data) = message_receiver_rx
             .recv()
-            .expect("Client did not receive a ContentResponse");
-        match from_bytes::<ContentResponse>(&data) {
-            Ok(ContentResponse::List(names)) => {
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Content(ContentResponse::List(names))) => {
                 assert_eq!(
                     names,
                     vec![
@@ -1021,7 +1023,7 @@ mod tests {
                     ]
                 );
             }
-            _ => panic!("ContentResponse is not a List"),
+            _ => panic!("Response is not a ContentResponse of List"),
         }
 
         // Crash client
@@ -1119,18 +1121,18 @@ mod tests {
         command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
 
         // Send list request
-        let request = ContentRequest::List;
+        let request = Request::Content(ContentRequest::List);
         message_sender_tx.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ContentRequest::List to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // Receive list response
         let (id, data) = message_receiver_rx
             .recv()
-            .expect("Client did not receive a ContentResponse");
-        match from_bytes::<ContentResponse>(&data) {
-            Ok(ContentResponse::List(names)) => {
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Content(ContentResponse::List(names))) => {
                 assert_eq!(
                     names,
                     vec![
@@ -1140,7 +1142,7 @@ mod tests {
                     ]
                 );
             }
-            _ => panic!("ContentResponse is not a List"),
+            _ => panic!("Response is not a ContentResponse of List"),
         }
 
         // Crash client
@@ -1238,18 +1240,18 @@ mod tests {
         command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
 
         // Send content request
-        let request = ContentRequest::Content("Cargo.toml".to_string());
+        let request = Request::Content(ContentRequest::Content("Cargo.toml".to_string()));
         message_sender_tx.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ContentRequest::Content(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // Receive content response
         let (id, data) = message_receiver_rx
             .recv()
             .expect("Client did not receive a ContentResponse");
-        match from_bytes::<ContentResponse>(&data) {
-            Ok(ContentResponse::Content(name, ctype, bytes)) => {
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Content(ContentResponse::Content(name, ctype, bytes))) => {
                 let text = String::from_utf8(bytes.to_vec())
                     .expect("Could not convert bytes to text content");
             }
@@ -1390,37 +1392,37 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
 
         // User 1 registers
-        let request = ChatRequest::Register(USERNAME_1.clone(), PASSWORD_1);
+        let request = Request::Chat(ChatRequest::Register(USERNAME_1.clone(), PASSWORD_1));
         message_sender_tx_1.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Register(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // User 1 receives client list
         let (id, data) = message_receiver_rx_1
             .recv()
-            .expect("Client did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::ClientList(username, usernames)) => {
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::ClientList(username, usernames))) => {
                 assert_eq!(username, USERNAME_1);
                 assert_eq!(usernames, vec![USERNAME_1.clone()]);
             }
-            _ => panic!("ContentResponse is not a ClientList"),
+            _ => panic!("Response is not a ContentResponse of ClientList"),
         }
 
         // User 2 registers
-        let request = ChatRequest::Register(USERNAME_2.clone(), PASSWORD_2);
+        let request = Request::Chat(ChatRequest::Register(USERNAME_2.clone(), PASSWORD_2));
         message_sender_tx_2.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Register(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // User 2 receives client list
         let (id, data) = message_receiver_rx_2
             .recv()
-            .expect("Client did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::ClientList(username, usernames)) => {
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::ClientList(username, usernames))) => {
                 assert_eq!(username, USERNAME_2);
                 assert_eq!(
                     usernames.len(),
@@ -1436,27 +1438,30 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
                     "Client list does not contain user 2"
                 );
             }
-            _ => panic!("ContentResponse is not a ClientList"),
+            _ => panic!("Response is not a ChatResponse of ClientList"),
         }
 
         // User 1 sends message
-        let request =
-            ChatRequest::Message(USERNAME_1.clone(), USERNAME_2.clone(), MESSAGE_1.clone());
+        let request = Request::Chat(ChatRequest::Message(
+            USERNAME_1.clone(),
+            USERNAME_2.clone(),
+            MESSAGE_1.clone(),
+        ));
         message_sender_tx_1.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Message(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // User 2 receives message
         let (id, data) = message_receiver_rx_2
             .recv()
-            .expect("User 2 did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::Message(username, message)) => {
+            .expect("User 2 did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::Message(username, message))) => {
                 assert_eq!(username, USERNAME_1);
                 assert_eq!(message, MESSAGE_1);
             }
-            _ => panic!("ContentResponse is not a Message"),
+            _ => panic!("Response is not a ChatResponse of Message"),
         }
 
         // User 2 sends message
@@ -1464,55 +1469,55 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             ChatRequest::Message(USERNAME_2.clone(), USERNAME_1.clone(), MESSAGE_2.clone());
         message_sender_tx_2.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Message(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // User 1 receives message
         let (id, data) = message_receiver_rx_1
             .recv()
-            .expect("User 1 did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::Message(username, message)) => {
+            .expect("User 1 did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::Message(username, message))) => {
                 assert_eq!(username, USERNAME_2);
                 assert_eq!(message, MESSAGE_2);
             }
-            _ => panic!("ContentResponse is not a Message"),
+            _ => panic!("Response is not a ChatResponse of Message"),
         }
 
         // User 1 logs out
-        let request = ChatRequest::Logout(USERNAME_1.clone());
+        let request = Request::Chat(ChatRequest::Logout(USERNAME_1.clone()));
         message_sender_tx_1.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Logout(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // User 1 receives ChatResponse
         let (id, data) = message_receiver_rx_1
             .recv()
-            .expect("User 1 did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::LogoutSuccess(username)) => {
+            .expect("User 1 did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::LogoutSuccess(username))) => {
                 assert_eq!(username, USERNAME_1);
             }
-            _ => panic!("ContentResponse is not a LogoutSuccess"),
+            _ => panic!("Response is not a ChatResponse of LogoutSuccess"),
         }
 
         // User 2 logs out
-        let request = ChatRequest::Logout(USERNAME_2.clone());
+        let request = Request::Chat(ChatRequest::Logout(USERNAME_2.clone()));
         message_sender_tx_2.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Logout(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // User 2 receives ChatResponse
         let (id, data) = message_receiver_rx_2
             .recv()
-            .expect("User 2 did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::LogoutSuccess(username)) => {
+            .expect("User 2 did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::LogoutSuccess(username))) => {
                 assert_eq!(username, USERNAME_2);
             }
-            _ => panic!("ContentResponse is not a LogoutSuccess"),
+            _ => panic!("Response is not a ChatResponse of LogoutSuccess"),
         }
 
         // Crash clients
@@ -1614,22 +1619,22 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         // Send register request
         let USERNAME = "a".repeat(200);
         let PASSWORD = "b".repeat(200);
-        let request = ChatRequest::Register(USERNAME.clone(), PASSWORD);
+        let request = Request::Chat(ChatRequest::Register(USERNAME.clone(), PASSWORD));
         message_sender_tx.send((
             SERVER_ID,
-            to_allocvec(&request).expect("Could not convert ChatRequest::Register(...) to bytes"),
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
         ));
 
         // Receive client list
         let (id, data) = message_receiver_rx
             .recv()
-            .expect("Client did not receive a ChatResponse");
-        match from_bytes::<ChatResponse>(&data) {
-            Ok(ChatResponse::ClientList(username, usernames)) => {
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Chat(ChatResponse::ClientList(username, usernames))) => {
                 assert_eq!(username, USERNAME);
                 assert_eq!(usernames, vec![USERNAME.clone()]);
             }
-            _ => panic!("ContentResponse is not a ClientList"),
+            _ => panic!("Response is not a ContentResponse of ClientList"),
         }
 
         // Crash client
