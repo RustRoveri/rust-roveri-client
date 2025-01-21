@@ -6,15 +6,18 @@ use eframe::egui;
 use log::info;
 use postcard::from_bytes;
 use postcard::to_allocvec;
+use rust_roveri::RustRoveri;
 use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
 use rust_roveri_api::ClientCommand;
+use rust_roveri_api::ClientEvent;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::ServerCommand;
 use rust_roveri_api::ServerEvent;
 use rust_roveri_api::ServerType;
 use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
+use server::Server;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,9 +30,6 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use rust_roveri_api::ClientEvent;
-//use rust_roveri::RustRoveri;
-//use server::Server;
 
 pub struct MyApp {
     windows: Vec<Chat>,
@@ -126,46 +126,54 @@ fn main() {
         client_2.run();
     });
 
-    //// Create drone 1
-    //let packet_send_1 = HashMap::new();
-    //let mut drone_1 = RustRoveri::new(
-    //    DRONE_1_ID,
-    //    controller_send_tx_1,
-    //    controller_recv_rx_1,
-    //    packet_recv_rx_1.clone(),
-    //    packet_send_1,
-    //    0.9,
-    //);
-    //let handle_1 = thread::spawn(move || drone_1.run());
-    //controller_recv_tx_1
-    //    .send(DroneCommand::AddSender(
-    //            CLIENT_1_ID,
-    //            packet_recv_tx_client_1.clone(),
-    //    ))
-    //    .expect("Cant add client 1 to drone 1 neighbors");
-    //controller_recv_tx_1
-    //    .send(DroneCommand::AddSender(
-    //            CLIENT_2_ID,
-    //            packet_recv_tx_client_2.clone(),
-    //    ))
-    //    .expect("Cant add client 2 to drone 1 neighbors");
-    //controller_recv_tx_1
-    //    .send(DroneCommand::AddSender(
-    //            SERVER_ID,
-    //            packet_recv_tx_server.clone(),
-    //    ))
-    //    .expect("Cant add client to drone 1 neighbors");
-    //
-    //// Create server
-    //let mut server = Server::new(SERVER_ID, r01, packet_recv_rx_server, s10, ServerType::Chat);
-    //let server_handle = thread::spawn(move || {
-    //    server.run();
-    //});
-    //s00.send(ServerCommand::AddDrone(
-    //        DRONE_1_ID,
-    //        packet_recv_tx_1.clone(),
-    //));
-    //s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
+    // Create drone 1
+    let packet_send_1 = HashMap::new();
+    let mut drone_1 = RustRoveri::new(
+        DRONE_1_ID,
+        controller_send_tx_1,
+        controller_recv_rx_1,
+        packet_recv_rx_1.clone(),
+        packet_send_1,
+        0.9,
+    );
+    let handle_1 = thread::spawn(move || drone_1.run());
+    controller_recv_tx_1
+        .send(DroneCommand::AddSender(
+            CLIENT_1_ID,
+            packet_recv_tx_client_1.clone(),
+        ))
+        .expect("Cant add client 1 to drone 1 neighbors");
+    controller_recv_tx_1
+        .send(DroneCommand::AddSender(
+            CLIENT_2_ID,
+            packet_recv_tx_client_2.clone(),
+        ))
+        .expect("Cant add client 2 to drone 1 neighbors");
+    controller_recv_tx_1
+        .send(DroneCommand::AddSender(
+            SERVER_ID,
+            packet_recv_tx_server.clone(),
+        ))
+        .expect("Cant add client to drone 1 neighbors");
+
+    // Create server
+    let mut server = Server::new(
+        SERVER_ID,
+        r01,
+        packet_recv_rx_server,
+        s10,
+        //ServerType::Chat,
+        ServerType::ContentText,
+        //ServerType::ContentMedia,
+    );
+    let server_handle = thread::spawn(move || {
+        server.run();
+    });
+    s00.send(ServerCommand::AddDrone(
+        DRONE_1_ID,
+        packet_recv_tx_1.clone(),
+    ));
+    s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
 
     let mut my_app = MyApp::new();
     my_app.add_client(message_sender_tx_1, message_receiver_rx_1);

@@ -119,9 +119,9 @@ fn main() {
         r01,
         packet_recv_rx_server,
         s10,
-        ServerType::ContentText,
+        //ServerType::ContentText,
         //ServerType::ContentMedia,
-        //ServerType::Chat,
+        ServerType::Chat,
     );
     let server_handle = thread::spawn(move || {
         server.run();
