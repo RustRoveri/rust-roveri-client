@@ -5,31 +5,36 @@ use wg_2024::packet::Packet;
 
 pub struct DronePair {
     drones: [Option<(NodeId, Sender<Packet>)>; 2],
-    index: u8,
 }
 
 impl DronePair {
     pub fn new() -> Self {
         DronePair {
-            index: 0,
             drones: [None, None],
         }
     }
 
-    pub fn insert_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
-        if self.index < 2 {
-            self.drones[self.index as usize] = Some((id, sender));
-            self.index += 1;
-        } else {
-            panic!("Cannot add more than 2 drones");
+    pub fn insert_drone(&mut self, id: NodeId, sender: Sender<Packet>) -> Result<(), String> {
+        match &self.drones {
+            [Some(_), Some(_)] => Err("Cannot add more than two drones".to_string()),
+            [Some((n, _)), None] => {
+                if *n == id {
+                    Err(format!("A drone with id {} already exists", id))
+                } else {
+                    self.drones[1] = Some((id, sender));
+                    Ok(())
+                }
+            }
+            [None, None] => Ok(self.drones[0] = Some((id, sender))),
+            [None, Some(_)] => panic!("DronePair is in an unexpected state"),
         }
     }
 
-    pub fn remove_drone(&mut self, id: NodeId) {
+    pub fn remove_drone(&mut self, id: NodeId) -> Result<(), String> {
         match &self.drones {
-            [Some((n, _)), _] if *n == id => self.drones[0] = take(&mut self.drones[1]),
-            [_, Some((n, _))] if *n == id => self.drones[1] = None,
-            _ => {}
+            [Some((n, _)), _] if *n == id => Ok(self.drones[0] = take(&mut self.drones[1])),
+            [_, Some((n, _))] if *n == id => Ok(self.drones[1] = None),
+            _ => Err(format!("Could not find drone with id {}", id)),
         }
     }
 

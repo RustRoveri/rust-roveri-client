@@ -27,6 +27,7 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
+use rust_roveri_api::ClientEvent;
 //use rust_roveri::RustRoveri;
 //use server::Server;
 
@@ -77,11 +78,13 @@ fn main() {
     const CLIENT_1_ID: NodeId = 71;
     let (packet_recv_tx_client_1, packet_recv_rx_client_1) = unbounded::<Packet>();
     let (command_recv_tx_client_1, command_recv_rx_client_1) = unbounded::<ClientCommand>();
+    let (event_recv_tx_client_1, event_recv_rx_client_1) = unbounded::<ClientEvent>();
 
     // Create client 2 channels
     const CLIENT_2_ID: NodeId = 72;
     let (packet_recv_tx_client_2, packet_recv_rx_client_2) = unbounded::<Packet>();
     let (command_recv_tx_client_2, command_recv_rx_client_2) = unbounded::<ClientCommand>();
+    let (event_recv_tx_client_2, event_recv_rx_client_2) = unbounded::<ClientEvent>();
 
     // Create drone 1 channels
     const DRONE_1_ID: NodeId = 73;
@@ -100,6 +103,7 @@ fn main() {
         CLIENT_1_ID,
         packet_recv_rx_client_1,
         command_recv_rx_client_1,
+        event_recv_tx_client_1,
         message_sender_rx_1,
         message_receiver_tx_1,
     );
@@ -113,6 +117,7 @@ fn main() {
         CLIENT_2_ID,
         packet_recv_rx_client_2,
         command_recv_rx_client_2,
+        event_recv_tx_client_2,
         message_sender_rx_2,
         message_receiver_tx_2,
     );

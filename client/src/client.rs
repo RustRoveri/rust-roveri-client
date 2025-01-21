@@ -3,6 +3,7 @@ use log::info;
 use queues::CircularBuffer;
 use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
+use rust_roveri_api::ClientEvent;
 use rust_roveri_api::{FloodId, FragmentId, GuiMessage, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -13,7 +14,6 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use rust_roveri_api::ClientEvent;
 
 use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
@@ -429,6 +429,7 @@ mod tests {
     use rust_roveri_api::ChatRequest;
     use rust_roveri_api::ChatResponse;
     use rust_roveri_api::ClientCommand;
+    use rust_roveri_api::ClientEvent;
     use rust_roveri_api::ContentRequest;
     use rust_roveri_api::ContentResponse;
     use rust_roveri_api::ContentType;
@@ -446,7 +447,6 @@ mod tests {
     use wg_2024::drone::Drone;
     use wg_2024::network::NodeId;
     use wg_2024::packet::{NodeType, Packet, PacketType};
-    use rust_roveri_api::ClientEvent;
 
     #[test]
     fn test_begin_flood_request_1() {
@@ -534,7 +534,7 @@ mod tests {
         // (client <- 1)
         controller_recv_tx_1
             .send(DroneCommand::AddSender(CLIENT_ID, packet_recv_tx_client))
-            .expect("Cant add sender to drone 1 neighbors");
+            .expect("Cannot add sender to drone 1 neighbors");
 
         // (client -> 1)
         client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
@@ -542,7 +542,7 @@ mod tests {
         // (1 -> 2)
         controller_recv_tx_1
             .send(DroneCommand::AddSender(DRONE_2_ID, packet_recv_tx_2))
-            .expect("Cant add drone 2 to drone 1 neighbors");
+            .expect("Cannot add drone 2 to drone 1 neighbors");
 
         // (2 -> 1)
         controller_recv_tx_2
@@ -550,12 +550,12 @@ mod tests {
                 DRONE_1_ID,
                 packet_recv_tx_1.clone(),
             ))
-            .expect("Cant add drone 1 to drone 2 neighbors");
+            .expect("Cannot add drone 1 to drone 2 neighbors");
 
         // (1 -> 3)
         controller_recv_tx_1
             .send(DroneCommand::AddSender(DRONE_3_ID, packet_recv_tx_3))
-            .expect("Cant add drone 3 to drone 1 neighbors");
+            .expect("Cannot add drone 3 to drone 1 neighbors");
 
         // (3 -> 1)
         controller_recv_tx_3
@@ -563,7 +563,7 @@ mod tests {
                 DRONE_1_ID,
                 packet_recv_tx_1.clone(),
             ))
-            .expect("Cant add drone 1 to drone 3 neighbors");
+            .expect("Cannot add drone 1 to drone 3 neighbors");
 
         // Begin flood request
         client.begin_flood_request();
@@ -626,11 +626,11 @@ mod tests {
     #[test]
     fn test_begin_flood_request_2() {
         // Topology:
-        //        ------ 1 ------
-        //       /               \
-        // client                 server
-        //       \               /
-        //        --- 2 --- 3 ---
+        //   ----- d1 -----
+        //  /              \
+        // c                s
+        //  \              /
+        //   -- d2 -- d3 --
 
         // Set parameters
         const CLIENT_ID: NodeId = 70;
@@ -734,12 +734,12 @@ mod tests {
                 CLIENT_ID,
                 packet_recv_tx_client.clone(),
             ))
-            .expect("Cant add sender to drone 1 neighbors");
+            .expect("Cannot add sender to drone 1 neighbors");
 
         // (client <- 2)
         controller_recv_tx_2
             .send(DroneCommand::AddSender(CLIENT_ID, packet_recv_tx_client))
-            .expect("Cant add sender to drone 2 neighbors");
+            .expect("Cannot add sender to drone 2 neighbors");
 
         // (2 -> 3)
         controller_recv_tx_2
@@ -747,12 +747,12 @@ mod tests {
                 DRONE_3_ID,
                 packet_recv_tx_3.clone(),
             ))
-            .expect("Cant add drone 3 to drone 2 neighbors");
+            .expect("Cannot add drone 3 to drone 2 neighbors");
 
         // (2 <- 3)
         controller_recv_tx_3
             .send(DroneCommand::AddSender(DRONE_2_ID, packet_recv_tx_2))
-            .expect("Cant add drone 2 to drone 3 neighbors");
+            .expect("Cannot add drone 2 to drone 3 neighbors");
 
         // (1 -> server)
         controller_recv_tx_1
@@ -760,7 +760,7 @@ mod tests {
                 SERVER_ID,
                 packet_recv_tx_server.clone(),
             ))
-            .expect("Cant add drone 2 to drone 1 neighbors");
+            .expect("Cannot add drone 2 to drone 1 neighbors");
 
         // (1 <- server)
         server.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
@@ -768,7 +768,7 @@ mod tests {
         // (3 -> server)
         controller_recv_tx_3
             .send(DroneCommand::AddSender(SERVER_ID, packet_recv_tx_server))
-            .expect("Cant add drone 2 to drone 3 neighbors");
+            .expect("Cannot add drone 2 to drone 3 neighbors");
 
         // (3 <- server)
         server.add_drone(DRONE_3_ID, packet_recv_tx_3.clone());
@@ -840,7 +840,205 @@ mod tests {
     }
 
     #[test]
+    fn test_poisoned() {
+        // Topology:
+        //   ----- d1 -----
+        //  /              \
+        // c                s
+        //  \              /
+        //   -- d2 -- d3 --
+
+        // Set parameters
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const DRONE_2_ID: NodeId = 72;
+        const DRONE_3_ID: NodeId = 73;
+        const SERVER_ID: NodeId = 74;
+        const PDR_1: f32 = 1.0;
+        const PDR_2: f32 = 0.9;
+        const PDR_3: f32 = 0.9;
+
+        // Create browser
+        let (message_sender_tx, message_sender_rx) = unbounded();
+        let (message_receiver_tx, message_receiver_rx) = unbounded();
+
+        // Create client channels
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
+
+        // Create drone 1 channels
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+
+        // Create drone 2 channels
+        let (controller_send_tx_2, _controller_send_rx_2) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_2, controller_recv_rx_2) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_2, packet_recv_rx_2) = unbounded::<Packet>();
+
+        // Create drone 3 channels
+        let (controller_send_tx_3, _controller_send_rx_3) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_3, controller_recv_rx_3) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_3, packet_recv_rx_3) = unbounded::<Packet>();
+
+        // Create server channels
+        let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+        let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
+        let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
+
+        // Create client
+        let mut client = Client::new(
+            CLIENT_ID,
+            packet_recv_rx_client,
+            command_recv_rx_client,
+            event_send_tx_client,
+            message_sender_rx,
+            message_receiver_tx,
+        );
+        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+        client.add_drone(DRONE_2_ID, packet_recv_tx_2.clone());
+        let client_handle = thread::spawn(move || {
+            client.run();
+        });
+
+        // Create drone 1
+        let packet_send_1 = HashMap::new();
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            PDR_1,
+        );
+        let handle_1 = thread::spawn(move || drone_1.run());
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+            ))
+            .expect("Cannot add client to drone 1 neighbors");
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cannot add server to drone 1 neighbors");
+
+        // Create drone 2
+        let packet_send_2 = HashMap::new();
+        let mut drone_2 = RustRoveri::new(
+            DRONE_2_ID,
+            controller_send_tx_2,
+            controller_recv_rx_2,
+            packet_recv_rx_2.clone(),
+            packet_send_2,
+            PDR_2,
+        );
+        let handle_2 = thread::spawn(move || drone_2.run());
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+            ))
+            .expect("Cannot add client to drone 2 neighbors");
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cannot add drone 3 to drone 2 neighbors");
+
+        // Create drone 3
+        let packet_send_3 = HashMap::new();
+        let mut drone_3 = RustRoveri::new(
+            DRONE_3_ID,
+            controller_send_tx_3,
+            controller_recv_rx_3,
+            packet_recv_rx_3.clone(),
+            packet_send_3,
+            PDR_3,
+        );
+        let handle_3 = thread::spawn(move || drone_3.run());
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to drone 3 neighbors");
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cannot add server to drone 3 neighbors");
+
+        // Create server
+        let mut server = Server::new(
+            SERVER_ID,
+            command_recv_rx_server,
+            packet_recv_rx_server,
+            event_send_tx_server,
+            ServerType::ContentText,
+        );
+        let server_handle = thread::spawn(move || {
+            server.run();
+        });
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to server neighbors");
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cannot add drone 3 to server neighbors");
+        command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+
+        // Send list request
+        let request = ContentRequest::List;
+        message_sender_tx.send((
+            SERVER_ID,
+            to_allocvec(&request).expect("Could not convert ContentRequest::List to bytes"),
+        ));
+
+        // Receive list response
+        let (id, data) = message_receiver_rx
+            .recv()
+            .expect("Client did not receive a ContentResponse");
+        match from_bytes::<ContentResponse>(&data) {
+            Ok(ContentResponse::List(names)) => {
+                assert_eq!(
+                    names,
+                    vec![
+                        "src".to_string(),
+                        "Cargo.toml".to_string(),
+                        "README.md".to_string()
+                    ]
+                );
+            }
+            _ => panic!("ContentResponse is not a List"),
+        }
+
+        // Crash client
+        thread::sleep(Duration::from_millis(100));
+        command_recv_tx_client.send(ClientCommand::Crash);
+
+        assert!(client_handle.join().is_ok());
+    }
+
+    #[test]
     fn test_list_request() {
+        // Topology:
+        // c --- d
+        //        \
+        //         --- s
+
+        // Set parameters
         const CLIENT_ID: NodeId = 70;
         const DRONE_1_ID: NodeId = 71;
         const SERVER_ID: NodeId = 72;
@@ -895,13 +1093,13 @@ mod tests {
                 CLIENT_ID,
                 packet_recv_tx_client.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
         controller_recv_tx_1
             .send(DroneCommand::AddSender(
                 SERVER_ID,
                 packet_recv_tx_server.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
 
         // Create server
         let mut server = Server::new(
@@ -954,6 +1152,12 @@ mod tests {
 
     #[test]
     fn test_content_request() {
+        // Topology:
+        // c --- d
+        //        \
+        //         --- s
+
+        // Set parameters
         const CLIENT_ID: NodeId = 70;
         const DRONE_1_ID: NodeId = 71;
         const SERVER_ID: NodeId = 72;
@@ -1008,13 +1212,13 @@ mod tests {
                 CLIENT_ID,
                 packet_recv_tx_client.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
         controller_recv_tx_1
             .send(DroneCommand::AddSender(
                 SERVER_ID,
                 packet_recv_tx_server.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
 
         // Create server
         let mut server = Server::new(
@@ -1068,6 +1272,7 @@ mod tests {
         //       /
         // c2 ---
 
+        // Set parameters
         const CLIENT_1_ID: NodeId = 71;
         const CLIENT_2_ID: NodeId = 72;
         const DRONE_1_ID: NodeId = 73;
@@ -1153,19 +1358,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
                 CLIENT_1_ID,
                 packet_recv_tx_client_1.clone(),
             ))
-            .expect("Cant add client 1 to drone 1 neighbors");
+            .expect("Cannot add client 1 to drone 1 neighbors");
         controller_recv_tx_1
             .send(DroneCommand::AddSender(
                 CLIENT_2_ID,
                 packet_recv_tx_client_2.clone(),
             ))
-            .expect("Cant add client 2 to drone 1 neighbors");
+            .expect("Cannot add client 2 to drone 1 neighbors");
         controller_recv_tx_1
             .send(DroneCommand::AddSender(
                 SERVER_ID,
                 packet_recv_tx_server.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
 
         // Create server
         let mut server = Server::new(
@@ -1321,6 +1526,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
     #[test]
     fn test_dropped_request() {
+        // Topology:
+        // c --- d
+        //        \
+        //         --- s
+
+        // Set parameters
         const CLIENT_ID: NodeId = 70;
         const DRONE_1_ID: NodeId = 71;
         const SERVER_ID: NodeId = 72;
@@ -1375,13 +1586,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
                 CLIENT_ID,
                 packet_recv_tx_client.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
         controller_recv_tx_1
             .send(DroneCommand::AddSender(
                 SERVER_ID,
                 packet_recv_tx_server.clone(),
             ))
-            .expect("Cant add client to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
 
         // Create server
         let mut server = Server::new(

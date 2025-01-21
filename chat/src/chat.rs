@@ -15,7 +15,6 @@ use rust_roveri_api::MessageError;
 use rust_roveri_api::Password;
 use rust_roveri_api::RegisterError;
 use rust_roveri_api::UserName;
-use rust_roveri_api::CHAT_MAGIC;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::collections::VecDeque;
 use std::thread;
@@ -25,6 +24,8 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
+use rust_roveri_api::Request;
+use rust_roveri_api::Response;
 
 enum ChatEvent {
     SetPage(Box<dyn ChatPage>),
@@ -64,9 +65,8 @@ impl Chat {
     }
 
     fn send_request(&mut self, server: NodeId, request: ChatRequest) {
-        if let Ok(bytes) = to_allocvec(&request) {
-            println!("Sending request {:?} to {}", request, server);
-            bytes.push(CHAT_MAGIC);
+        println!("Sending request {:?} to {}", request, server);
+        if let Ok(bytes) = to_allocvec(&Request::Chat(request)) {
             self.message_sender.send((server, bytes));
         } else {
             self.events
@@ -75,19 +75,12 @@ impl Chat {
     }
 
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) {
-        let Some(magic) = response.pop() else {
-            return ErrorPage::new("Received response is empty".to_string());
-        };
-
-        if magic != CHAT_MAGIC {
-            return ErrorPage::new("Received response is not a <ChatResponse>".to_string());
-        }
-
-        let Ok(response) = from_bytes::<ChatResponse>(&response) else {
+        let Ok(Response::Chat(response)) = from_bytes::<Response>(&response) else {
             self.events.push_back(ChatEvent::Error(format!(
                 "Malformed response received by <NodeId> '{}'",
                 server
             )));
+            return;
         };
 
         match response {

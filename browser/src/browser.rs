@@ -8,7 +8,6 @@ use regex::Regex;
 use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
-use rust_roveri_api::CONTENT_MAGIC;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::collections::VecDeque;
 use std::thread;
@@ -18,6 +17,8 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
+use rust_roveri_api::Request;
+use rust_roveri_api::Response;
 
 use crate::undo_stack::UndoStack;
 
@@ -105,11 +106,9 @@ impl Browser {
     /// Creates a new page generated based on the result of the conversion of
     /// the request to bytes
     fn send_request(&mut self, server: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
-        let Ok(mut bytes) = to_allocvec(&request) else {
+        let Ok(mut bytes) = to_allocvec(&Request::Content(request)) else {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
-
-        bytes.push(CONTENT_MAGIC);
 
         self.message_sender.send((server, bytes));
         LoadingPage::new()
@@ -118,15 +117,7 @@ impl Browser {
     /// Handles a response received by the client, returns a new page generated
     /// based on response received
     fn handle_response(&mut self, server: NodeId, mut response: Vec<u8>) -> Box<dyn BrowserPage> {
-        let Some(magic) = response.pop() else {
-            return ErrorPage::new("Received response is empty".to_string());
-        };
-
-        if magic != CONTENT_MAGIC {
-            return ErrorPage::new("Received response is not a <ContentResponse>".to_string());
-        };
-
-        let Ok(response) = from_bytes::<ContentResponse>(&response) else {
+        let Ok(Response::Content(response)) = from_bytes::<Response>(&response) else {
             return ErrorPage::new(format!(
                 "Malformed response received by <NodeId> '{}'",
                 server

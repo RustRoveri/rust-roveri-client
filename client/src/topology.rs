@@ -187,16 +187,10 @@ struct TopologyBfs<'a> {
 
 impl<'a> TopologyBfs<'a> {
     fn new(topology: &'a Topology, src: NodeId) -> Self {
-        let mut visited = [false; NETWORK_SIZE];
-        let mut queue = VecDeque::new();
-
-        visited[src as usize] = true;
-        queue.push_back(src);
-
         Self {
             topology,
-            visited,
-            queue,
+            visited: [false; NETWORK_SIZE],
+            queue: VecDeque::from([src]),
         }
     }
 }
@@ -205,9 +199,7 @@ impl<'a> Iterator for TopologyBfs<'a> {
     type Item = NodeId;
     fn next(&mut self) -> Option<NodeId> {
         while let Some(u) = self.queue.pop_front() {
-            if !self.visited[u as usize]
-                && matches!(self.topology.types[u as usize], NodeType::Drone)
-            {
+            if !self.visited[u as usize] {
                 self.visited[u as usize] = true;
                 for &v in self.topology.graph[u as usize].iter() {
                     self.queue.push_back(v);
@@ -215,6 +207,7 @@ impl<'a> Iterator for TopologyBfs<'a> {
                 return Some(u);
             }
         }
+
         None
     }
 }
@@ -255,7 +248,7 @@ mod tests {
     use wg_2024::packet::NodeType;
 
     #[test]
-    fn test_bfs_normal() {
+    fn test_bfs_default() {
         // Topology:
         //
         //   d3
@@ -322,5 +315,46 @@ mod tests {
         topology.insert_edge(DRONE, SERVER_2);
 
         assert_eq!(topology.bfs_poisoned(CLIENT_ID, DRONE_ID), None);
+    }
+
+    #[test]
+    fn test_bfs_iter() {
+        // Topology:
+        //
+        //   d3
+        //  /  \
+        // c    d2 --- d4 --- s
+        //  \  /
+        //   d
+
+        const CLIENT_ID: NodeId = 1;
+        const DRONE_1_ID: NodeId = 2;
+        const DRONE_2_ID: NodeId = 3;
+        const DRONE_3_ID: NodeId = 4;
+        const DRONE_4_ID: NodeId = 5;
+        const SERVER_ID: NodeId = 6;
+
+        const CLIENT: (NodeId, NodeType) = (CLIENT_ID, NodeType::Client);
+        const DRONE_1: (NodeId, NodeType) = (DRONE_1_ID, NodeType::Drone);
+        const DRONE_2: (NodeId, NodeType) = (DRONE_2_ID, NodeType::Drone);
+        const DRONE_3: (NodeId, NodeType) = (DRONE_3_ID, NodeType::Drone);
+        const DRONE_4: (NodeId, NodeType) = (DRONE_4_ID, NodeType::Drone);
+        const SERVER: (NodeId, NodeType) = (SERVER_ID, NodeType::Server);
+
+        let mut topology = Topology::new();
+        topology.insert_edge(CLIENT, DRONE_1);
+        topology.insert_edge(DRONE_1, DRONE_2);
+        topology.insert_edge(DRONE_2, DRONE_3);
+        topology.insert_edge(DRONE_3, CLIENT);
+        topology.insert_edge(DRONE_2, DRONE_4);
+        topology.insert_edge(DRONE_4, SERVER);
+
+        let tree: Vec<NodeId> = topology.bfs_iter(CLIENT_ID).collect();
+        assert_eq!(
+            tree,
+            vec![
+                CLIENT_ID, DRONE_1_ID, DRONE_3_ID, DRONE_2_ID, DRONE_4_ID, SERVER_ID
+            ]
+        );
     }
 }
