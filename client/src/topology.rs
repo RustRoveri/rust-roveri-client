@@ -63,7 +63,7 @@ impl Topology {
         queue.push_back(src);
         visited[src as usize] = true;
 
-        while let Some(mut u) = queue.pop_front() {
+        while let Some(u) = queue.pop_front() {
             for &v in self.graph[u as usize].iter() {
                 if self.poisoned[v as usize] {
                     println!("{} poisoned!", v);
@@ -94,13 +94,13 @@ impl Topology {
 
     // O(n + m)
     pub fn bfs(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
-        let mut queue = CircularBuffer::new(NETWORK_SIZE);
+        let mut queue = VecDeque::new();
         let mut visited = [false; NETWORK_SIZE];
         let mut parents = [None; NETWORK_SIZE];
-        let _ = queue.add(src);
+        let _ = queue.push_back(src);
         visited[src as usize] = true;
 
-        while let Ok(mut u) = queue.remove() {
+        while let Some(u) = queue.pop_front() {
             for &v in self.graph[u as usize].iter() {
                 if v == dst {
                     parents[v as usize] = Some(u);
@@ -115,12 +115,16 @@ impl Topology {
                 {
                     visited[v as usize] = true;
                     parents[v as usize] = Some(u);
-                    let _ = queue.add(v);
+                    let _ = queue.push_back(v);
                 }
             }
         }
 
         None
+    }
+
+    fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
+        TopologyBfs::new(&self, src)
     }
 
     pub fn get_node_type(&self, id: NodeId) -> String {
@@ -169,26 +173,49 @@ impl Topology {
     }
 
     pub fn get_servers(&self, src: NodeId) -> Vec<NodeId> {
-        let mut queue = CircularBuffer::new(NETWORK_SIZE);
+        self.bfs_iter(src)
+            .filter(|&node| matches!(self.types[node as usize], NodeType::Server))
+            .collect()
+    }
+}
+
+struct TopologyBfs<'a> {
+    topology: &'a Topology,
+    visited: [bool; NETWORK_SIZE],
+    queue: VecDeque<NodeId>,
+}
+
+impl<'a> TopologyBfs<'a> {
+    fn new(topology: &'a Topology, src: NodeId) -> Self {
         let mut visited = [false; NETWORK_SIZE];
-        let mut servers = Vec::new();
-        let _ = queue.add(src);
+        let mut queue = VecDeque::new();
+
         visited[src as usize] = true;
+        queue.push_back(src);
 
-        while let Ok(u) = queue.remove() {
-            if matches!(self.types[u as usize], NodeType::Server) {
-                servers.push(u);
-            }
+        Self {
+            topology,
+            visited,
+            queue,
+        }
+    }
+}
 
-            for &v in self.graph[u as usize].iter() {
-                if !visited[v as usize] {
-                    visited[v as usize] = true;
-                    let _ = queue.add(v);
+impl<'a> Iterator for TopologyBfs<'a> {
+    type Item = NodeId;
+    fn next(&mut self) -> Option<NodeId> {
+        while let Some(u) = self.queue.pop_front() {
+            if !self.visited[u as usize]
+                && matches!(self.topology.types[u as usize], NodeType::Drone)
+            {
+                self.visited[u as usize] = true;
+                for &v in self.topology.graph[u as usize].iter() {
+                    self.queue.push_back(v);
                 }
+                return Some(u);
             }
         }
-
-        servers
+        None
     }
 }
 

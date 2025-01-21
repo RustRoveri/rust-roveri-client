@@ -15,6 +15,7 @@ use rust_roveri_api::MessageError;
 use rust_roveri_api::Password;
 use rust_roveri_api::RegisterError;
 use rust_roveri_api::UserName;
+use rust_roveri_api::CHAT_MAGIC;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::collections::VecDeque;
 use std::thread;
@@ -65,6 +66,7 @@ impl Chat {
     fn send_request(&mut self, server: NodeId, request: ChatRequest) {
         if let Ok(bytes) = to_allocvec(&request) {
             println!("Sending request {:?} to {}", request, server);
+            bytes.push(CHAT_MAGIC);
             self.message_sender.send((server, bytes));
         } else {
             self.events
@@ -73,93 +75,102 @@ impl Chat {
     }
 
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) {
-        if let Ok(response) = from_bytes::<ChatResponse>(&response) {
-            match response {
-                ChatResponse::ClientList(username, clients) => {
-                    self.page
-                        .receive_clients(&mut self.events, server, username, clients);
-                }
+        let Some(magic) = response.pop() else {
+            return ErrorPage::new("Received response is empty".to_string());
+        };
 
-                ChatResponse::ClientListFailure(username, error) => match error {
-                    ClientListError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
-                        "User '{}' is not logged, could not get client list",
-                        username
-                    ))),
-                },
+        if magic != CHAT_MAGIC {
+            return ErrorPage::new("Received response is not a <ChatResponse>".to_string());
+        }
 
-                ChatResponse::RegisterFailure(username, error) => match error {
-                    RegisterError::AlreadyRegistered => self.events.push_back(ChatEvent::Error(
-                        format!("User '{}' already registered", username),
-                    )),
-                },
-
-                ChatResponse::LoginFailure(username, error) => {
-                    match error {
-                        LoginError::NotRegistered => self.events.push_back(ChatEvent::Error(
-                            format!("User '{}' is not registered", username),
-                        )),
-                        LoginError::AlreadyLogged => self.events.push_back(ChatEvent::Error(
-                            format!("User '{}' is already logged", username),
-                        )),
-                        LoginError::WrongPassword => self.events.push_back(ChatEvent::Error(
-                            format!("Wrong password for user '{}'", username),
-                        )),
-                    }
-                }
-
-                ChatResponse::LogoutFailure(username, error) => match error {
-                    LogoutError::NotRegistered => self.events.push_back(ChatEvent::Error(format!(
-                        "User '{}' is not registered, could not log out",
-                        username
-                    ))),
-                    LogoutError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
-                        "User '{}' is not logged, could not log out",
-                        username
-                    ))),
-                    LogoutError::InvalidNodeId => self.events.push_back(ChatEvent::Error(format!(
-                        "Current <NodeId> does not belong to user '{}', could not log out",
-                        username,
-                    ))),
-                },
-
-                ChatResponse::LogoutSuccess(username) => {
-                    log::info!("User '{}' logged out correctly", username);
-                }
-
-                ChatResponse::Message(username, message) => {
-                    self.page.receive_message(username, message);
-                }
-
-                ChatResponse::MessageFailure(error) => match error {
-                    MessageError::RecipientNotLogged(username) => {
-                        self.events.push_back(ChatEvent::Error(format!(
-                            "Recipient '{}' is not logged in, could not forward message",
-                            username,
-                        )))
-                    }
-                    MessageError::RecipientNotRegistered(username) => {
-                        self.events.push_back(ChatEvent::Error(format!(
-                            "Recipient '{}' is not registered, could not forward message",
-                            username,
-                        )))
-                    }
-                    MessageError::SenderNotLogged(username) => {
-                        self.events.push_back(ChatEvent::Error(format!(
-                            "Sender '{}' is not logged in, could not send message",
-                            username,
-                        )))
-                    }
-                },
-
-                ChatResponse::InternalServerError(message) => {
-                    self.events.push_back(ChatEvent::Error(message));
-                }
-            }
-        } else {
+        let Ok(response) = from_bytes::<ChatResponse>(&response) else {
             self.events.push_back(ChatEvent::Error(format!(
                 "Malformed response received by <NodeId> '{}'",
                 server
             )));
+        };
+
+        match response {
+            ChatResponse::ClientList(username, clients) => {
+                self.page
+                    .receive_clients(&mut self.events, server, username, clients);
+            }
+
+            ChatResponse::ClientListFailure(username, error) => match error {
+                ClientListError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
+                    "User '{}' is not logged, could not get client list",
+                    username
+                ))),
+            },
+
+            ChatResponse::RegisterFailure(username, error) => match error {
+                RegisterError::AlreadyRegistered => self.events.push_back(ChatEvent::Error(
+                    format!("User '{}' already registered", username),
+                )),
+            },
+
+            ChatResponse::LoginFailure(username, error) => match error {
+                LoginError::NotRegistered => self.events.push_back(ChatEvent::Error(format!(
+                    "User '{}' is not registered",
+                    username
+                ))),
+                LoginError::AlreadyLogged => self.events.push_back(ChatEvent::Error(format!(
+                    "User '{}' is already logged",
+                    username
+                ))),
+                LoginError::WrongPassword => self.events.push_back(ChatEvent::Error(format!(
+                    "Wrong password for user '{}'",
+                    username
+                ))),
+            },
+
+            ChatResponse::LogoutFailure(username, error) => match error {
+                LogoutError::NotRegistered => self.events.push_back(ChatEvent::Error(format!(
+                    "User '{}' is not registered, could not log out",
+                    username
+                ))),
+                LogoutError::NotLogged => self.events.push_back(ChatEvent::Error(format!(
+                    "User '{}' is not logged, could not log out",
+                    username
+                ))),
+                LogoutError::InvalidNodeId => self.events.push_back(ChatEvent::Error(format!(
+                    "Current <NodeId> does not belong to user '{}', could not log out",
+                    username,
+                ))),
+            },
+
+            ChatResponse::LogoutSuccess(username) => {
+                log::info!("User '{}' logged out correctly", username);
+            }
+
+            ChatResponse::Message(username, message) => {
+                self.page.receive_message(username, message);
+            }
+
+            ChatResponse::MessageFailure(error) => match error {
+                MessageError::RecipientNotLogged(username) => {
+                    self.events.push_back(ChatEvent::Error(format!(
+                        "Recipient '{}' is not logged in, could not forward message",
+                        username,
+                    )))
+                }
+                MessageError::RecipientNotRegistered(username) => {
+                    self.events.push_back(ChatEvent::Error(format!(
+                        "Recipient '{}' is not registered, could not forward message",
+                        username,
+                    )))
+                }
+                MessageError::SenderNotLogged(username) => {
+                    self.events.push_back(ChatEvent::Error(format!(
+                        "Sender '{}' is not logged in, could not send message",
+                        username,
+                    )))
+                }
+            },
+
+            ChatResponse::InternalServerError(message) => {
+                self.events.push_back(ChatEvent::Error(message));
+            }
         }
     }
 

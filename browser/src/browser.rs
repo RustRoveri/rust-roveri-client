@@ -8,6 +8,7 @@ use regex::Regex;
 use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
+use rust_roveri_api::CONTENT_MAGIC;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::collections::VecDeque;
 use std::thread;
@@ -88,7 +89,10 @@ impl Browser {
             if let Ok(id) = id.parse::<NodeId>() {
                 self.send_request(id, ContentRequest::Content(content.to_string()))
             } else {
-                ErrorPage::new(format!("Malformed address, {} is not a valid <NodeId>", id,))
+                ErrorPage::new(format!(
+                    "Malformed address, '{}' is not a valid <NodeId>",
+                    id,
+                ))
             }
         } else {
             ErrorPage::new(
@@ -101,9 +105,11 @@ impl Browser {
     /// Creates a new page generated based on the result of the conversion of
     /// the request to bytes
     fn send_request(&mut self, server: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
-        let Ok(bytes) = to_allocvec(&request) else {
+        let Ok(mut bytes) = to_allocvec(&request) else {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
+
+        bytes.push(CONTENT_MAGIC);
 
         self.message_sender.send((server, bytes));
         LoadingPage::new()
@@ -111,27 +117,35 @@ impl Browser {
 
     /// Handles a response received by the client, returns a new page generated
     /// based on response received
-    fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> Box<dyn BrowserPage> {
-        if let Ok(response) = from_bytes::<ContentResponse>(&response) {
-            match response {
-                ContentResponse::List(names) => ListPage::new(server, names),
-                ContentResponse::Content(name, content_type, bytes) => match content_type {
-                    ContentType::Text => self.handle_text_response(name, bytes),
-                    ContentType::Image => self.handle_image_response(name, bytes),
-                    ContentType::Audio => self.handle_audio_response(name, bytes),
-                },
-                ContentResponse::ContentNotFound(name) => {
-                    ErrorPage::new(format!("Content {} not found", name))
-                }
-                ContentResponse::InternalServerError(message) => {
-                    ErrorPage::new(format!("Internal server error: {}", message))
-                }
-            }
-        } else {
-            ErrorPage::new(format!(
-                "Malformed response received by <NodeId> {}",
+    fn handle_response(&mut self, server: NodeId, mut response: Vec<u8>) -> Box<dyn BrowserPage> {
+        let Some(magic) = response.pop() else {
+            return ErrorPage::new("Received response is empty".to_string());
+        };
+
+        if magic != CONTENT_MAGIC {
+            return ErrorPage::new("Received response is not a <ContentResponse>".to_string());
+        };
+
+        let Ok(response) = from_bytes::<ContentResponse>(&response) else {
+            return ErrorPage::new(format!(
+                "Malformed response received by <NodeId> '{}'",
                 server
-            ))
+            ));
+        };
+
+        match response {
+            ContentResponse::List(names) => ListPage::new(server, names),
+            ContentResponse::Content(name, content_type, bytes) => match content_type {
+                ContentType::Text => self.handle_text_response(name, bytes),
+                ContentType::Image => self.handle_image_response(name, bytes),
+                ContentType::Audio => self.handle_audio_response(name, bytes),
+            },
+            ContentResponse::ContentNotFound(name) => {
+                ErrorPage::new(format!("Content '{}' not found", name))
+            }
+            ContentResponse::InternalServerError(message) => {
+                ErrorPage::new(format!("Internal server error: '{}'", message))
+            }
         }
     }
 
@@ -251,6 +265,7 @@ impl WelcomePage {
 impl BrowserPage for WelcomePage {
     fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Welcome");
+        ui.label("Start browsing by typing a URL in the following format <NodeId>/<ContentName>");
     }
 }
 
