@@ -135,23 +135,25 @@ impl Topology {
         }
     }
 
-    pub fn increase_dropcount(&mut self, hops: Vec<NodeId>) {
-        //println!("INCREASING");
-        hops.into_iter()
-            .filter(|&id| matches!(self.types[id as usize], NodeType::Drone))
-            .for_each(|hop| {
-                let index = hop as usize;
-                match self.dropcount.get_mut(index) {
-                    Some(count) => {
-                        *count += 1;
-                        self.poisoned[index] = *count > DROP_THRESHOLD;
-                    }
-                    None => panic!("The node id is outside of the u8 bounds"),
+    pub fn increase_dropcount(&mut self, hop: NodeId) {
+        let index = hop as usize;
+        if matches!(self.types[index], NodeType::Drone) {
+            match self.dropcount.get_mut(index) {
+                Some(count) => {
+                    *count += 1;
+                    self.poisoned[index] = *count > DROP_THRESHOLD;
                 }
-            });
+                None => panic!("The node id is outside of the u8 bounds"),
+            }
+        }
     }
 
-    pub fn decrease_dropcount(&mut self, hops: Vec<NodeId>) {
+    pub fn increase_dropcounts(&mut self, hops: Vec<NodeId>) {
+        hops.into_iter()
+            .for_each(|hop| self.increase_dropcount(hop));
+    }
+
+    pub fn decrease_dropcounts(&mut self, hops: Vec<NodeId>) {
         hops.into_iter()
             .filter(|&id| matches!(self.types[id as usize], NodeType::Drone))
             .for_each(|hop| {
@@ -352,9 +354,7 @@ mod tests {
         let tree: Vec<NodeId> = topology.bfs_iter(CLIENT_ID).collect();
         assert_eq!(
             tree,
-            vec![
-                CLIENT_ID, DRONE_1_ID, DRONE_3_ID, DRONE_2_ID, DRONE_4_ID, SERVER_ID
-            ]
+            vec![CLIENT_ID, DRONE_1_ID, DRONE_3_ID, DRONE_2_ID, DRONE_4_ID, SERVER_ID]
         );
     }
 }

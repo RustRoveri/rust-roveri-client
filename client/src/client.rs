@@ -157,6 +157,8 @@ impl Client {
         session_id: SessionId,
     ) {
         println!("Received fragment {}", fragment.clone());
+
+        // Check to see if the assembler is complete
         let is_complete = match self.assemblers.entry(session_id) {
             Entry::Occupied(occupied) => {
                 let assembler = occupied.into_mut();
@@ -174,6 +176,7 @@ impl Client {
             }
         };
 
+        // If the assembler is complete assemble the message
         if is_complete {
             let message: Vec<u8> = match self.assemblers.remove(&session_id) {
                 Some(result) => result.into(),
@@ -188,6 +191,9 @@ impl Client {
                 panic!("Hops vector the received fragment is empty");
             }
         }
+
+        // Decrease dropcounts for the route used by the server
+        self.topology.decrease_dropcounts(header.hops);
     }
 
     fn handle_flood_response(&mut self, res: FloodResponse) {
@@ -220,12 +226,13 @@ impl Client {
             }
 
             NackType::Dropped => {
-                info!("Packet dropped because of packet drop rate");
+                info!("Client received Dropped (high pdr drone found");
                 // A drone dropped the packet due to the packet drop rate.
-                // This may indicate that the route has an overall high pdr.
-                // We first update the drop count for every node of the route.
-                // We then set as poisoned every drone that exceeds DROP_THRESHOLD.
-                self.topology.increase_dropcount(header.hops);
+                // We update the drop count for the interested drone.
+                // We set it as poisoned if it exceeds the DROP_THRESHOLD.
+                if let Some(&first) = header.hops.first() {
+                    self.topology.increase_dropcount(first);
+                }
             }
 
             NackType::UnexpectedRecipient(id) => {
@@ -254,7 +261,7 @@ impl Client {
     }
 
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
-        self.topology.decrease_dropcount(header.hops);
+        self.topology.decrease_dropcounts(header.hops);
 
         // Remove acknowledged fragment from cache
         let fragment_id = Self::get_fragment_id(ack, session_id);
@@ -842,7 +849,7 @@ mod tests {
     }
 
     #[test]
-    fn test_poisoned() {
+    fn test_poisoned_1() {
         // Topology:
         //   ----- d1 -----
         //  /              \
@@ -1028,6 +1035,234 @@ mod tests {
 
         // Crash client
         thread::sleep(Duration::from_millis(100));
+        command_recv_tx_client.send(ClientCommand::Crash);
+
+        assert!(client_handle.join().is_ok());
+    }
+
+    #[test]
+    fn test_poisoned_2() {
+        // Topology:
+        //          ----- d2 -----
+        //         /              \
+        // c --- d1                s
+        //         \              /
+        //          -- d3 -- d4 --
+
+        // Set parameters
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const DRONE_2_ID: NodeId = 72;
+        const DRONE_3_ID: NodeId = 73;
+        const DRONE_4_ID: NodeId = 74;
+        const SERVER_ID: NodeId = 75;
+        const PDR_1: f32 = 0.0;
+        const PDR_2: f32 = 1.0;
+        const PDR_3: f32 = 0.0;
+        const PDR_4: f32 = 0.0;
+
+        // Create browser
+        let (message_sender_tx, message_sender_rx) = unbounded();
+        let (message_receiver_tx, message_receiver_rx) = unbounded();
+
+        // Create client channels
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
+
+        // Create drone 1 channels
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+
+        // Create drone 2 channels
+        let (controller_send_tx_2, _controller_send_rx_2) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_2, controller_recv_rx_2) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_2, packet_recv_rx_2) = unbounded::<Packet>();
+
+        // Create drone 3 channels
+        let (controller_send_tx_3, _controller_send_rx_3) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_3, controller_recv_rx_3) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_3, packet_recv_rx_3) = unbounded::<Packet>();
+
+        // Create drone 4 channels
+        let (controller_send_tx_4, _controller_send_rx_4) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_4, controller_recv_rx_4) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_4, packet_recv_rx_4) = unbounded::<Packet>();
+
+        // Create server channels
+        let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+        let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
+        let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
+
+        // Create client
+        let mut client = Client::new(
+            CLIENT_ID,
+            packet_recv_rx_client,
+            command_recv_rx_client,
+            event_send_tx_client,
+            message_sender_rx,
+            message_receiver_tx,
+        );
+        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
+        let client_handle = thread::spawn(move || {
+            client.run();
+        });
+
+        // Create drone 1
+        let packet_send_1 = HashMap::new();
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            PDR_1,
+        );
+        let handle_1 = thread::spawn(move || drone_1.run());
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+            ))
+            .expect("Cannot add client to drone 1 neighbors");
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to drone 1 neighbors");
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cannot add drone 3 to drone 1 neighbors");
+
+        // Create drone 2
+        let packet_send_2 = HashMap::new();
+        let mut drone_2 = RustRoveri::new(
+            DRONE_2_ID,
+            controller_send_tx_2,
+            controller_recv_rx_2,
+            packet_recv_rx_2.clone(),
+            packet_send_2,
+            PDR_2,
+        );
+        let handle_2 = thread::spawn(move || drone_2.run());
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                    DRONE_1_ID,
+                    packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to drone 2 neighbors");
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cannot add server to drone 2 neighbors");
+
+        // Create drone 3
+        let packet_send_3 = HashMap::new();
+        let mut drone_3 = RustRoveri::new(
+            DRONE_3_ID,
+            controller_send_tx_3,
+            controller_recv_rx_3,
+            packet_recv_rx_3.clone(),
+            packet_send_3,
+            PDR_3,
+        );
+        let handle_3 = thread::spawn(move || drone_3.run());
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to drone 3 neighbors");
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                DRONE_4_ID,
+                packet_recv_tx_4.clone(),
+            ))
+            .expect("Cannot add drone 4 to drone 3 neighbors");
+
+        // Create drone 4
+        let packet_send_4 = HashMap::new();
+        let mut drone_4 = RustRoveri::new(
+            DRONE_4_ID,
+            controller_send_tx_4,
+            controller_recv_rx_4,
+            packet_recv_rx_4.clone(),
+            packet_send_4,
+            PDR_4,
+        );
+        let handle_4 = thread::spawn(move || drone_4.run());
+        controller_recv_tx_4
+            .send(DroneCommand::AddSender(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cannot add drone 3 to drone 4 neighbors");
+        controller_recv_tx_4
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cannot add server to drone 4 neighbors");
+
+        // Create server
+        let mut server = Server::new(
+            SERVER_ID,
+            command_recv_rx_server,
+            packet_recv_rx_server,
+            event_send_tx_server,
+            ServerType::ContentText,
+        );
+        let server_handle = thread::spawn(move || {
+            server.run();
+        });
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to server neighbors");
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_4_ID,
+                packet_recv_tx_4.clone(),
+            ))
+            .expect("Cannot add drone 4 to server neighbors");
+        command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+
+        // Send list request
+        let request = Request::Content(ContentRequest::List);
+        message_sender_tx.send((
+            SERVER_ID,
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
+        ));
+
+        // Receive list response
+        let (id, data) = message_receiver_rx
+            .recv()
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Content(ContentResponse::List(names))) => {
+                assert_eq!(
+                    names,
+                    vec![
+                        "src".to_string(),
+                        "Cargo.toml".to_string(),
+                        "README.md".to_string()
+                    ]
+                );
+            }
+            _ => panic!("Response is not a ContentResponse of List"),
+        }
+
+        // Crash client
+        thread::sleep(Duration::from_millis(1000));
         command_recv_tx_client.send(ClientCommand::Crash);
 
         assert!(client_handle.join().is_ok());
