@@ -120,7 +120,7 @@ impl Client {
             ClientCommand::AddDrone(id, sender) => self.add_drone(id, sender),
             ClientCommand::RemoveDrone(id) => self.remove_drone(id),
             ClientCommand::Crash => {
-                println!("Crashing client {}", self.id);
+                println!("[CLIENT {}] Crashing...", self.id);
                 self.should_terminate = true;
             }
         }
@@ -157,7 +157,7 @@ impl Client {
         header: SourceRoutingHeader,
         session_id: SessionId,
     ) {
-        println!("Received fragment {}", fragment.clone());
+        println!("[CLIENT {}] Received fragment {}", self.id, fragment.clone());
 
         // Check to see if the assembler is complete
         let is_complete = match self.assemblers.entry(session_id) {
