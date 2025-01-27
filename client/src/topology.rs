@@ -1,18 +1,46 @@
 use queues::CircularBuffer;
 use queues::IsQueue;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::collections::BinaryHeap;
 use std::collections::VecDeque;
 use wg_2024::network::NodeId;
 use wg_2024::packet::NodeType;
 
 const NETWORK_SIZE: usize = NodeId::MAX as usize;
-const DROP_THRESHOLD: u8 = 64;
+
+type DropCount = u64;
 
 pub struct Topology {
     graph: [BTreeSet<NodeId>; NETWORK_SIZE],
     types: [NodeType; NETWORK_SIZE],
-    poisoned: [bool; NETWORK_SIZE],
-    dropcount: [u8; NETWORK_SIZE],
+    dropcount: [DropCount; NETWORK_SIZE],
+}
+
+#[derive(PartialEq, Copy, Clone)]
+struct Node {
+    id: NodeId,
+    dropcount: DropCount,
+}
+
+impl Node {
+    fn new(id: NodeId, dropcount: DropCount) -> Node {
+        Node { id, dropcount }
+    }
+}
+
+impl Eq for Node {}
+
+impl Ord for Node {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.dropcount.cmp(&self.dropcount)
+    }
+}
+
+impl PartialOrd for Node {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        other.dropcount.partial_cmp(&self.dropcount)
+    }
 }
 
 impl Topology {
@@ -20,7 +48,6 @@ impl Topology {
         Self {
             graph: [const { BTreeSet::new() }; NETWORK_SIZE],
             types: [NodeType::Drone; NETWORK_SIZE],
-            poisoned: [false; NETWORK_SIZE],
             dropcount: [0; NETWORK_SIZE],
         }
     }
@@ -49,42 +76,72 @@ impl Topology {
 
     // O(n)
     pub fn clear(&mut self) {
-        // Types doesn't need to be cleared
         self.graph.fill(const { BTreeSet::new() });
-        self.poisoned.fill(false);
+        // Types don't need to be cleared
         self.dropcount.fill(0);
     }
 
-    // O(n + m)
-    pub fn bfs_poisoned(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
-        let mut queue = VecDeque::<NodeId>::new();
-        let mut visited = [false; NETWORK_SIZE];
-        let mut parents = [None; NETWORK_SIZE];
-        queue.push_back(src);
-        visited[src as usize] = true;
-
-        while let Some(u) = queue.pop_front() {
-            for &v in self.graph[u as usize].iter() {
-                if self.poisoned[v as usize] {
-                    println!("{} poisoned!", v);
+    // O(1)
+    pub fn increase_dropcount(&mut self, id: NodeId) {
+        let index = id as usize;
+        if matches!(self.types[index], NodeType::Drone) {
+            match self.dropcount.get_mut(index) {
+                Some(count) if *count < DropCount::MAX => {
+                    *count += 1;
                 }
+                Some(_) => {}
+                None => panic!("The node id is outside of the u8 bounds"),
+            }
+        }
+    }
 
-                if v == dst {
-                    parents[v as usize] = Some(u);
-                    let mut hops = Vec::from([v]);
-                    let mut curr = v;
+    // O(n)
+    pub fn increase_dropcounts(&mut self, hops: Vec<NodeId>) {
+        hops.into_iter()
+            .for_each(|hop| self.increase_dropcount(hop));
+    }
+
+    // O(n)
+    pub fn decrease_dropcounts(&mut self, hops: Vec<NodeId>) {
+        hops.into_iter()
+            .filter(|id| matches!(self.types[*id as usize], NodeType::Drone))
+            .for_each(|id| match self.dropcount.get_mut(id as usize) {
+                Some(count) if *count > DropCount::MIN => {
+                    *count -= 1;
+                }
+                Some(_) => {}
+                None => panic!("The node id is outside of the u8 bounds"),
+            });
+    }
+
+    // O(nlogn)
+    pub fn dijkstra(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
+        let mut heap = BinaryHeap::new();
+        let mut dist = [u64::MAX; NETWORK_SIZE];
+        let mut parents = [None; NETWORK_SIZE];
+        heap.push(Node::new(dst, 0));
+        dist[dst as usize] = 0;
+
+        while let Some(u) = heap.pop() {
+            for &v_id in self.graph[u.id as usize].iter() {
+                if v_id == src {
+                    parents[v_id as usize] = Some(u.id);
+                    let mut hops = Vec::from([v_id]);
+                    let mut curr = v_id;
                     while let Some(parent) = parents[curr as usize] {
                         hops.push(parent);
                         curr = parent;
                     }
-                    return Some(hops.into_iter().rev().collect());
-                } else if !visited[v as usize]
-                    && !self.poisoned[v as usize]
-                    && matches!(self.types[v as usize], NodeType::Drone)
+                    return Some(hops);
+                }
+
+                let v_weight = self.get_weight(v_id);
+                if matches!(self.types[v_id as usize], NodeType::Drone)
+                    && dist[u.id as usize] + v_weight < dist[v_id as usize]
                 {
-                    visited[v as usize] = true;
-                    parents[v as usize] = Some(u);
-                    let _ = queue.push_back(v);
+                    heap.push(Node::new(v_id, v_weight));
+                    dist[v_id as usize] = v_weight + dist[u.id as usize];
+                    parents[v_id as usize] = Some(u.id);
                 }
             }
         }
@@ -92,35 +149,8 @@ impl Topology {
         None
     }
 
-    // O(n + m)
-    pub fn bfs(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
-        let mut queue = VecDeque::new();
-        let mut visited = [false; NETWORK_SIZE];
-        let mut parents = [None; NETWORK_SIZE];
-        let _ = queue.push_back(src);
-        visited[src as usize] = true;
-
-        while let Some(u) = queue.pop_front() {
-            for &v in self.graph[u as usize].iter() {
-                if v == dst {
-                    parents[v as usize] = Some(u);
-                    let mut hops = Vec::from([v]);
-                    let mut curr = v;
-                    while let Some(parent) = parents[curr as usize] {
-                        hops.push(parent);
-                        curr = parent;
-                    }
-                    return Some(hops.into_iter().rev().collect());
-                } else if !visited[v as usize] && matches!(self.types[v as usize], NodeType::Drone)
-                {
-                    visited[v as usize] = true;
-                    parents[v as usize] = Some(u);
-                    let _ = queue.push_back(v);
-                }
-            }
-        }
-
-        None
+    fn get_weight(&self, id: NodeId) -> DropCount {
+        self.dropcount[id as usize]
     }
 
     fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
@@ -129,55 +159,10 @@ impl Topology {
 
     pub fn get_node_type(&self, id: NodeId) -> &str {
         match self.types[id as usize] {
-            NodeType::Client => "(Client)",
-            NodeType::Server => "(Server)",
-            NodeType::Drone => "(Drone)",
+            NodeType::Client => "Client",
+            NodeType::Server => "Server",
+            NodeType::Drone => "Drone",
         }
-    }
-
-    pub fn increase_dropcount(&mut self, hop: NodeId) {
-        let index = hop as usize;
-        if matches!(self.types[index], NodeType::Drone) {
-            match self.dropcount.get_mut(index) {
-                Some(count) => {
-                    *count += 1;
-                    self.poisoned[index] = *count > DROP_THRESHOLD;
-                }
-                None => panic!("The node id is outside of the u8 bounds"),
-            }
-        }
-    }
-
-    pub fn increase_dropcounts(&mut self, hops: Vec<NodeId>) {
-        hops.into_iter()
-            .for_each(|hop| self.increase_dropcount(hop));
-    }
-
-    pub fn decrease_dropcounts(&mut self, hops: Vec<NodeId>) {
-        hops.into_iter()
-            .filter(|&id| matches!(self.types[id as usize], NodeType::Drone))
-            .for_each(|hop| {
-                let index = hop as usize;
-                match self.dropcount.get_mut(index) {
-                    Some(count) => {
-                        if *count > 0 {
-                            *count -= 1;
-                            self.poisoned[index] = *count > DROP_THRESHOLD;
-                        }
-                    }
-                    None => panic!("The node id is outside of the u8 bounds"),
-                }
-            });
-    }
-
-    pub fn insert_poisoned(&mut self, id: NodeId) {
-        self.poisoned[id as usize] = true;
-    }
-
-    pub fn get_servers(&self, src: NodeId) -> Vec<NodeId> {
-        self.bfs_iter(src)
-            .filter(|&node| matches!(self.types[node as usize], NodeType::Server))
-            .collect()
     }
 }
 
@@ -223,21 +208,15 @@ impl Display for Topology {
         let mut result = String::new();
         for (u_id, u_adj) in self.graph.iter().enumerate() {
             if u_adj.len() > 0 {
-                result.push_str(&u_id.to_string());
-                result.push_str(" ");
-                result.push_str(self.get_node_type(u_id as NodeId));
-                result.push_str(":\t");
+                result.push_str(&format!(
+                    "{} ({}) ({}):\t",
+                    u_id,
+                    self.dropcount[u_id],
+                    self.get_node_type(u_id as NodeId)
+                ));
                 let adj = u_adj
                     .iter()
-                    .map(|id| {
-                        let mut v_str = format!("{}", id);
-                        if self.poisoned[*id as usize] {
-                            v_str.push_str("*");
-                        }
-                        v_str.push_str(" ");
-                        v_str.push_str(self.get_node_type(*id));
-                        v_str
-                    })
+                    .map(|id| format!("{} ({})", id, self.get_node_type(*id)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 result.push_str(&adj);
@@ -259,48 +238,55 @@ mod tests {
     use wg_2024::packet::NodeType;
 
     #[test]
-    fn test_bfs_default() {
+    fn test_topology_dijskstra() {
         // Topology:
-        //
-        //   d3
-        //  /  \
-        // c    d2 --- d4 --- s
-        //  \  /
-        //   d1
+        //          -- d2 --
+        //         /        \
+        // c --- d1          d5 --- s
+        //         \        /
+        //          d3 -- d4
 
-        const CLIENT_ID: NodeId = 1;
-        const DRONE_1_ID: NodeId = 2;
-        const DRONE_2_ID: NodeId = 3;
-        const DRONE_3_ID: NodeId = 4;
-        const DRONE_4_ID: NodeId = 5;
-        const SERVER_ID: NodeId = 6;
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const DRONE_2_ID: NodeId = 72;
+        const DRONE_3_ID: NodeId = 73;
+        const DRONE_4_ID: NodeId = 74;
+        const DRONE_5_ID: NodeId = 75;
+        const SERVER_ID: NodeId = 76;
 
         const CLIENT: (NodeId, NodeType) = (CLIENT_ID, NodeType::Client);
         const DRONE_1: (NodeId, NodeType) = (DRONE_1_ID, NodeType::Drone);
         const DRONE_2: (NodeId, NodeType) = (DRONE_2_ID, NodeType::Drone);
         const DRONE_3: (NodeId, NodeType) = (DRONE_3_ID, NodeType::Drone);
         const DRONE_4: (NodeId, NodeType) = (DRONE_4_ID, NodeType::Drone);
+        const DRONE_5: (NodeId, NodeType) = (DRONE_5_ID, NodeType::Drone);
         const SERVER: (NodeId, NodeType) = (SERVER_ID, NodeType::Server);
 
+        // Add edges
         let mut topology = Topology::new();
         topology.insert_edge(CLIENT, DRONE_1);
         topology.insert_edge(DRONE_1, DRONE_2);
-        topology.insert_edge(DRONE_2, DRONE_3);
-        topology.insert_edge(DRONE_3, CLIENT);
-        topology.insert_edge(DRONE_2, DRONE_4);
-        topology.insert_edge(DRONE_4, SERVER);
+        topology.insert_edge(DRONE_1, DRONE_3);
+        topology.insert_edge(DRONE_2, DRONE_5);
+        topology.insert_edge(DRONE_3, DRONE_4);
+        topology.insert_edge(DRONE_4, DRONE_5);
+        topology.insert_edge(DRONE_5, SERVER);
 
-        let route = topology.bfs_poisoned(CLIENT_ID, SERVER_ID);
+        // Increase dropcounts
+        topology.increase_dropcount(DRONE_2_ID);
+
+        // Apply routing algorithm
+        let route = topology.dijkstra(CLIENT_ID, SERVER_ID);
         assert_eq!(
             route,
             Some(vec![
-                CLIENT_ID, DRONE_1_ID, DRONE_2_ID, DRONE_4_ID, SERVER_ID
+                CLIENT_ID, DRONE_1_ID, DRONE_3_ID, DRONE_4_ID, DRONE_5_ID, SERVER_ID
             ])
         );
     }
 
     #[test]
-    fn test_bfs_server_avoidance() {
+    fn test_topology_server_avoidance() {
         // Topology:
         //   --- s2 (4)
         //  /
@@ -325,11 +311,11 @@ mod tests {
         topology.insert_edge(SERVER_1, DRONE);
         topology.insert_edge(DRONE, SERVER_2);
 
-        assert_eq!(topology.bfs_poisoned(CLIENT_ID, DRONE_ID), None);
+        assert_eq!(topology.dijkstra(CLIENT_ID, SERVER_2_ID), None);
     }
 
     #[test]
-    fn test_bfs_iter() {
+    fn test_topology_bfs_iter() {
         // Topology:
         //
         //   d3

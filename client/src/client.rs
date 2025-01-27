@@ -227,13 +227,14 @@ impl Client {
             }
 
             NackType::Dropped => {
-                info!("Client received Dropped (high pdr drone found");
                 // A drone dropped the packet due to the packet drop rate.
                 // We update the drop count for the interested drone.
                 // We set it as poisoned if it exceeds the DROP_THRESHOLD.
+                info!("Client received Dropped (high pdr drone found");
                 if let Some(&first) = header.hops.first() {
-                    //println!("INCREASING {}", first)
                     self.topology.increase_dropcount(first);
+                } else {
+                    panic!("Client received Dropped with an empty header");
                 }
             }
 
@@ -245,7 +246,7 @@ impl Client {
                 // We therefore make it so the faulty drone doesn't forward
                 // the packet to the same unwanted neighbor (adding the unwanted
                 // neighbor to the poisoned set)
-                self.topology.insert_poisoned(id);
+                self.topology.increase_dropcount(id);
             }
         }
 
@@ -273,8 +274,8 @@ impl Client {
     }
 
     fn send_fragment(&mut self, fragment: Fragment, dst: NodeId, session_id: SessionId) {
-        //println!("{}", self.topology);
-        if let Some(hops) = self.topology.bfs_poisoned(self.id, dst) {
+        if let Some(hops) = self.topology.dijkstra(self.id, dst) {
+            //println!("{:?}", hops);
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
             let pack_type = PacketType::MsgFragment(fragment);
@@ -290,7 +291,6 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else {
-            println!("FAILED BFS POISONED");
             let _ = self.fragments_pend.add(FragmentAttempt {
                 dst,
                 session_id,
@@ -601,16 +601,6 @@ mod tests {
             _ => {}
         }
 
-        match client.topology.bfs(CLIENT_ID, DRONE_2_ID).as_deref() {
-            Some([CLIENT_ID, DRONE_1_ID, DRONE_2_ID]) => {}
-            _ => panic!("Could not create a path from client to drone 2"),
-        }
-
-        match client.topology.bfs(CLIENT_ID, DRONE_3_ID).as_deref() {
-            Some([CLIENT_ID, DRONE_1_ID, DRONE_3_ID]) => {}
-            _ => panic!("Could not create a path from client to drone 3"),
-        }
-
         // Crash the drones
         thread::sleep(Duration::from_millis(100));
         let _ = controller_recv_tx_1.send(DroneCommand::Crash);
@@ -822,11 +812,6 @@ mod tests {
             _ => {}
         }
 
-        match client.topology.bfs(CLIENT_ID, SERVER_ID).as_deref() {
-            Some([CLIENT_ID, DRONE_1_ID, SERVER_ID]) => {}
-            _ => panic!("Could not create a path from client to server"),
-        }
-
         // Crash the drones
         thread::sleep(Duration::from_millis(100));
         let _ = controller_recv_tx_1.send(DroneCommand::Crash);
@@ -1033,11 +1018,293 @@ mod tests {
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
-        // Crash client
-        thread::sleep(Duration::from_millis(100));
+        // Crash nodes
         command_recv_tx_client.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        controller_recv_tx_2.send(DroneCommand::Crash);
+        controller_recv_tx_3.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
 
         assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(handle_2.join().is_ok());
+        assert!(handle_3.join().is_ok());
+        assert!(server_handle.join().is_ok());
+    }
+
+    #[test]
+    fn test_poisoned_3() {
+        // Topology:
+        //          ----- d2 -----
+        //         /              \
+        // c --- d1                d5 --- s
+        //         \              /
+        //          -- d3 -- d4 --
+
+        // Set parameters
+        const CLIENT_ID: NodeId = 70;
+        const DRONE_1_ID: NodeId = 71;
+        const DRONE_2_ID: NodeId = 72;
+        const DRONE_3_ID: NodeId = 73;
+        const DRONE_4_ID: NodeId = 74;
+        const DRONE_5_ID: NodeId = 75;
+        const SERVER_ID: NodeId = 76;
+        const PDR_1: f32 = 0.9;
+        const PDR_2: f32 = 1.0;
+        const PDR_3: f32 = 0.9;
+        const PDR_4: f32 = 0.9;
+        const PDR_5: f32 = 0.9;
+
+        // Create browser
+        let (message_sender_tx, message_sender_rx) = unbounded();
+        let (message_receiver_tx, message_receiver_rx) = unbounded();
+
+        // Create client channels
+        let (packet_recv_tx_client, packet_recv_rx_client) = unbounded::<Packet>();
+        let (command_recv_tx_client, command_recv_rx_client) = unbounded::<ClientCommand>();
+        let (event_send_tx_client, event_send_rx_client) = unbounded::<ClientEvent>();
+
+        // Create drone 1 channels
+        let (controller_send_tx_1, _controller_send_rx_1) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
+
+        // Create drone 2 channels
+        let (controller_send_tx_2, _controller_send_rx_2) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_2, controller_recv_rx_2) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_2, packet_recv_rx_2) = unbounded::<Packet>();
+
+        // Create drone 3 channels
+        let (controller_send_tx_3, _controller_send_rx_3) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_3, controller_recv_rx_3) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_3, packet_recv_rx_3) = unbounded::<Packet>();
+
+        // Create drone 4 channels
+        let (controller_send_tx_4, _controller_send_rx_4) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_4, controller_recv_rx_4) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_4, packet_recv_rx_4) = unbounded::<Packet>();
+
+        // Create drone 5 channels
+        let (controller_send_tx_5, _controller_send_rx_5) = unbounded::<DroneEvent>();
+        let (controller_recv_tx_5, controller_recv_rx_5) = unbounded::<DroneCommand>();
+        let (packet_recv_tx_5, packet_recv_rx_5) = unbounded::<Packet>();
+
+        // Create server channels
+        let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
+        let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
+        let (event_send_tx_server, event_send_rx_server) = unbounded::<ServerEvent>();
+
+        // Create client
+        let mut client = Client::new(
+            CLIENT_ID,
+            packet_recv_rx_client,
+            command_recv_rx_client,
+            event_send_tx_client,
+            message_sender_rx,
+            message_receiver_tx,
+        );
+        let client_handle = thread::spawn(move || {
+            client.run();
+        });
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client neighbors");
+
+        // Create drone 1
+        let packet_send_1 = HashMap::new();
+        let mut drone_1 = RustRoveri::new(
+            DRONE_1_ID,
+            controller_send_tx_1,
+            controller_recv_rx_1,
+            packet_recv_rx_1.clone(),
+            packet_send_1,
+            PDR_1,
+        );
+        let handle_1 = thread::spawn(move || drone_1.run());
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                CLIENT_ID,
+                packet_recv_tx_client.clone(),
+            ))
+            .expect("Cannot add client to drone 1 neighbors");
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to drone 1 neighbors");
+        controller_recv_tx_1
+            .send(DroneCommand::AddSender(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cannot add drone 3 to drone 1 neighbors");
+
+        // Create drone 2
+        let packet_send_2 = HashMap::new();
+        let mut drone_2 = RustRoveri::new(
+            DRONE_2_ID,
+            controller_send_tx_2,
+            controller_recv_rx_2,
+            packet_recv_rx_2.clone(),
+            packet_send_2,
+            PDR_2,
+        );
+        let handle_2 = thread::spawn(move || drone_2.run());
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to drone 2 neighbors");
+        controller_recv_tx_2
+            .send(DroneCommand::AddSender(
+                DRONE_5_ID,
+                packet_recv_tx_5.clone(),
+            ))
+            .expect("Cannot add drone 5 to drone 2 neighbors");
+
+        // Create drone 3
+        let packet_send_3 = HashMap::new();
+        let mut drone_3 = RustRoveri::new(
+            DRONE_3_ID,
+            controller_send_tx_3,
+            controller_recv_rx_3,
+            packet_recv_rx_3.clone(),
+            packet_send_3,
+            PDR_3,
+        );
+        let handle_3 = thread::spawn(move || drone_3.run());
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to drone 3 neighbors");
+        controller_recv_tx_3
+            .send(DroneCommand::AddSender(
+                DRONE_4_ID,
+                packet_recv_tx_4.clone(),
+            ))
+            .expect("Cannot add drone 4 to drone 3 neighbors");
+
+        // Create drone 4
+        let packet_send_4 = HashMap::new();
+        let mut drone_4 = RustRoveri::new(
+            DRONE_4_ID,
+            controller_send_tx_4,
+            controller_recv_rx_4,
+            packet_recv_rx_4.clone(),
+            packet_send_4,
+            PDR_4,
+        );
+        let handle_4 = thread::spawn(move || drone_4.run());
+        controller_recv_tx_4
+            .send(DroneCommand::AddSender(
+                DRONE_3_ID,
+                packet_recv_tx_3.clone(),
+            ))
+            .expect("Cannot add drone 3 to drone 4 neighbors");
+        controller_recv_tx_4
+            .send(DroneCommand::AddSender(
+                DRONE_5_ID,
+                packet_recv_tx_5.clone(),
+            ))
+            .expect("Cannot add drone 5 to drone 2 neighbors");
+
+        // Create drone 5
+        let packet_send_5 = HashMap::new();
+        let mut drone_5 = RustRoveri::new(
+            DRONE_5_ID,
+            controller_send_tx_5,
+            controller_recv_rx_5,
+            packet_recv_rx_5.clone(),
+            packet_send_5,
+            PDR_5,
+        );
+        let handle_5 = thread::spawn(move || drone_5.run());
+        controller_recv_tx_5
+            .send(DroneCommand::AddSender(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to drone 5 neighbors");
+        controller_recv_tx_5
+            .send(DroneCommand::AddSender(
+                DRONE_4_ID,
+                packet_recv_tx_4.clone(),
+            ))
+            .expect("Cannot add drone 4 to drone 5 neighbors");
+        controller_recv_tx_5
+            .send(DroneCommand::AddSender(
+                SERVER_ID,
+                packet_recv_tx_server.clone(),
+            ))
+            .expect("Cannot add server to drone 5 neighbors");
+
+        // Create server
+        let mut server = Server::new(
+            SERVER_ID,
+            command_recv_rx_server,
+            packet_recv_rx_server,
+            event_send_tx_server,
+            ServerType::ContentText,
+        );
+        let server_handle = thread::spawn(move || {
+            server.run();
+        });
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_5_ID,
+                packet_recv_tx_5.clone(),
+            ))
+            .expect("Cannot add drone 5 to server neighbors");
+        command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+
+        // Send list request
+        let request = Request::Content(ContentRequest::List);
+        message_sender_tx.send((
+            SERVER_ID,
+            to_allocvec(&request).expect("Could not convert Request to bytes"),
+        ));
+
+        // Receive list response
+        let (id, data) = message_receiver_rx
+            .recv()
+            .expect("Client did not receive a Response");
+        match from_bytes::<Response>(&data) {
+            Ok(Response::Content(ContentResponse::List(names))) => {
+                assert_eq!(
+                    names,
+                    vec![
+                        "src".to_string(),
+                        "Cargo.toml".to_string(),
+                        "README.md".to_string()
+                    ]
+                );
+            }
+            _ => panic!("Response is not a ContentResponse of List"),
+        }
+
+        // Crash nodes
+        command_recv_tx_client.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        controller_recv_tx_2.send(DroneCommand::Crash);
+        controller_recv_tx_3.send(DroneCommand::Crash);
+        controller_recv_tx_4.send(DroneCommand::Crash);
+        controller_recv_tx_5.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
+
+        assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(handle_2.join().is_ok());
+        assert!(handle_3.join().is_ok());
+        assert!(handle_4.join().is_ok());
+        assert!(handle_5.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 
     #[test]
@@ -1266,11 +1533,20 @@ mod tests {
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
-        // Crash client
-        thread::sleep(Duration::from_millis(1000));
+        // Crash nodes
         command_recv_tx_client.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        controller_recv_tx_2.send(DroneCommand::Crash);
+        controller_recv_tx_3.send(DroneCommand::Crash);
+        controller_recv_tx_4.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
 
         assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(handle_2.join().is_ok());
+        assert!(handle_3.join().is_ok());
+        assert!(handle_4.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 
     #[test]
@@ -1390,11 +1666,14 @@ mod tests {
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
-        // Crash client
-        thread::sleep(Duration::from_millis(100));
+        // Crash nodes
         command_recv_tx_client.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
 
         assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 
     #[test]
@@ -1508,11 +1787,14 @@ mod tests {
             _ => panic!("ContentResponse is not a List"),
         }
 
-        // Crash client
-        thread::sleep(Duration::from_millis(100));
+        // Crash nodes
         command_recv_tx_client.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
 
         assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 
     #[test]
@@ -1614,7 +1896,7 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             packet_send_1,
             PDR,
         );
-        let drone_1_handle = thread::spawn(move || drone_1.run());
+        let handle_1 = thread::spawn(move || drone_1.run());
         controller_recv_tx_1
             .send(DroneCommand::AddSender(
                 CLIENT_1_ID,
@@ -1783,13 +2065,16 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             _ => panic!("Response is not a ChatResponse of LogoutSuccess"),
         }
 
-        // Crash clients
-        thread::sleep(Duration::from_millis(100));
+        // Crash nodes
         command_recv_tx_client_1.send(ClientCommand::Crash);
         command_recv_tx_client_2.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
 
         assert!(client_1_handle.join().is_ok());
         assert!(client_2_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 
     #[test]
@@ -1905,10 +2190,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             _ => panic!("Response is not a ContentResponse of ClientList"),
         }
 
-        // Crash client
-        thread::sleep(Duration::from_millis(100));
+        // Crash nodes
         command_recv_tx_client.send(ClientCommand::Crash);
+        controller_recv_tx_1.send(DroneCommand::Crash);
+        command_recv_tx_server.send(ServerCommand::Crash);
 
         assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 }
