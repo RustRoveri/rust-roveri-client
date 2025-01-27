@@ -18,6 +18,7 @@ use wg_2024::packet::{
 use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
 use crate::topology::Topology;
+use crate::utils::{div_up, get_fragment_id};
 
 #[derive(Clone, Debug)]
 struct FragmentAttempt {
@@ -125,13 +126,13 @@ impl Client {
         }
     }
 
-    pub fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
+    fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
         self.drones.insert_drone(id, sender);
         self.topology
             .insert_edge((self.id, NodeType::Client), (id, NodeType::Drone));
     }
 
-    pub fn remove_drone(&mut self, id: NodeId) {
+    fn remove_drone(&mut self, id: NodeId) {
         self.drones.remove_drone(id);
         self.topology.remove_edge(self.id, id);
     }
@@ -264,7 +265,7 @@ impl Client {
         self.topology.decrease_dropcounts(header.hops);
 
         // Remove acknowledged fragment from cache
-        let fragment_id = Self::get_fragment_id(ack, session_id);
+        let fragment_id = get_fragment_id(ack, session_id);
         if self.fragments_sent.remove(&fragment_id).is_none() {
             panic!("Could not find acknowledged fragment");
         }
@@ -390,7 +391,7 @@ impl Client {
             return;
         }
 
-        let total_n_fragments = Self::div_up(data.len(), FRAGMENT_DSIZE) as u64;
+        let total_n_fragments = div_up(data.len(), FRAGMENT_DSIZE) as u64;
         data.chunks(FRAGMENT_DSIZE)
             .enumerate()
             .map(|(index, data)| {
@@ -411,19 +412,6 @@ impl Client {
                 let _ = self.fragments_pend.add(attempt);
             });
         let _ = self.session_id.wrapping_add(1);
-    }
-
-    pub fn get_servers(&mut self) -> Vec<NodeId> {
-        self.begin_flood_request();
-        self.topology.get_servers(self.id)
-    }
-
-    fn get_fragment_id(ack: Ack, session_id: SessionId) -> FragmentId {
-        (session_id, ack.fragment_index)
-    }
-
-    fn div_up(a: usize, b: usize) -> usize {
-        (a + (b - 1)) / b
     }
 }
 
@@ -543,7 +531,7 @@ mod tests {
         // (client <- 1)
         controller_recv_tx_1
             .send(DroneCommand::AddSender(CLIENT_ID, packet_recv_tx_client))
-            .expect("Cannot add sender to drone 1 neighbors");
+            .expect("Cannot add client to drone 1 neighbors");
 
         // (client -> 1)
         client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
@@ -905,11 +893,21 @@ mod tests {
             message_sender_rx,
             message_receiver_tx,
         );
-        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
-        client.add_drone(DRONE_2_ID, packet_recv_tx_2.clone());
         let client_handle = thread::spawn(move || {
             client.run();
         });
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client neighbors");
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to client neighbors");
 
         // Create drone 1
         let packet_send_1 = HashMap::new();
@@ -1104,10 +1102,15 @@ mod tests {
             message_sender_rx,
             message_receiver_tx,
         );
-        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
         let client_handle = thread::spawn(move || {
             client.run();
         });
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client neighbors");
 
         // Create drone 1
         let packet_send_1 = HashMap::new();
@@ -1152,8 +1155,8 @@ mod tests {
         let handle_2 = thread::spawn(move || drone_2.run());
         controller_recv_tx_2
             .send(DroneCommand::AddSender(
-                    DRONE_1_ID,
-                    packet_recv_tx_1.clone(),
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
             ))
             .expect("Cannot add drone 1 to drone 2 neighbors");
         controller_recv_tx_2
@@ -1309,10 +1312,15 @@ mod tests {
             message_sender_rx,
             message_receiver_tx,
         );
-        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
         let client_handle = thread::spawn(move || {
             client.run();
         });
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client neighbors");
 
         // Create drone 1
         let packet_send_1 = HashMap::new();
@@ -1428,10 +1436,15 @@ mod tests {
             message_sender_rx,
             message_receiver_tx,
         );
-        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
         let client_handle = thread::spawn(move || {
             client.run();
         });
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client neighbors");
 
         // Create drone 1
         let packet_send_1 = HashMap::new();
@@ -1514,6 +1527,7 @@ mod tests {
         const CLIENT_2_ID: NodeId = 72;
         const DRONE_1_ID: NodeId = 73;
         const SERVER_ID: NodeId = 74;
+        const PDR: f32 = 0.9;
         let USERNAME_1 = "giovanni".to_string();
         let PASSWORD_1 = "password1".to_string();
         let USERNAME_2 = "marco".to_string();
@@ -1521,7 +1535,6 @@ mod tests {
         let MESSAGE_1 = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Donec mi augue, pretium id neque sed, suscipit pretium nunc. Aliquam et tortor sodales, elementum lorem in, viverra urna. Phasellus porttitor facilisis auctor. Maecenas eu laoreet velit. Suspendisse dictum sollicitudin nisi, in tempor nunc volutpat a. Suspendisse elementum nulla quam, sed pharetra eros semper vel. Pellentesque non porta nisi, nec dapibus est. Proin commodo et velit sit amet ultricies. Pellentesque facilisis, ligula a viverra tincidunt, nulla metus tristique velit, vel maximus leo est eu nulla.
 Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada, risus vel mollis lacinia, risus velit egestas orci, et accumsan turpis massa id ante. Donec finibus imperdiet mattis. Vivamus nec justo porta, mattis lorem in, semper lacus. Vestibulum ante ipsum primis in faucibus orci luctus et ultrices posuere cubilia curae; Sed laoreet sed nibh et euismod. Quisque in consectetur nisl, in commodo diam. Vestibulum sagittis massa velit, ac mattis eros dignissim non. Sed felis nibh, eleifend sit amet aliquet eu, sodales a nunc. Nulla et neque risus. Orci varius natoque penatibus et magnis dis parturient montes, nascetur ridiculus mus.".to_string();
         let MESSAGE_2 = "Ut rutrum libero ac ipsum tincidunt, sit amet tristique erat volutpat. Praesent rhoncus euismod velit eu interdum. In molestie faucibus bibendum. Nulla mollis tristique lorem, eget efficitur leo rhoncus a. Sed commodo arcu maximus metus malesuada lacinia. Morbi suscipit, sem id maximus congue, nulla diam rhoncus lacus, eget eleifend sapien lorem sed enim. Suspendisse porta nisi et suscipit congue. Suspendisse feugiat nisl id nisi scelerisque, vel convallis risus tincidunt. Etiam at tempus risus.".to_string();
-        const PDR: f32 = 0.9;
 
         // Create chat 1 client
         let (message_sender_tx_1, message_sender_rx_1) = unbounded();
@@ -1560,10 +1573,15 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             message_sender_rx_1,
             message_receiver_tx_1,
         );
-        client_1.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
         let client_1_handle = thread::spawn(move || {
             client_1.run();
         });
+        command_recv_tx_client_1
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client 1 neighbors");
 
         // Create client 2
         let mut client_2 = Client::new(
@@ -1574,10 +1592,15 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             message_sender_rx_2,
             message_receiver_tx_2,
         );
-        client_2.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
         let client_2_handle = thread::spawn(move || {
             client_2.run();
         });
+        command_recv_tx_client_2
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client 2 neighbors");
 
         // Create drone 1
         let packet_send_1 = HashMap::new();
@@ -1805,10 +1828,15 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             message_sender_rx,
             message_receiver_tx,
         );
-        client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
         let client_handle = thread::spawn(move || {
             client.run();
         });
+        command_recv_tx_client
+            .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to client neighbors");
 
         // Create drone 1
         let packet_send_1 = HashMap::new();
