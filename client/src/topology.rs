@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use wg_2024::network::NodeId;
 use wg_2024::packet::NodeType;
 
-const NETWORK_SIZE: usize = u8::MAX as usize;
+const NETWORK_SIZE: usize = NodeId::MAX as usize;
 const DROP_THRESHOLD: u8 = 64;
 
 pub struct Topology {
@@ -127,11 +127,11 @@ impl Topology {
         TopologyBfs::new(&self, src)
     }
 
-    pub fn get_node_type(&self, id: NodeId) -> String {
+    pub fn get_node_type(&self, id: NodeId) -> &str {
         match self.types[id as usize] {
-            NodeType::Client => " (Client)".to_string(),
-            NodeType::Server => " (Server)".to_string(),
-            NodeType::Drone => " (Drone)".to_string(),
+            NodeType::Client => "(Client)",
+            NodeType::Server => "(Server)",
+            NodeType::Drone => "(Drone)",
         }
     }
 
@@ -224,11 +224,20 @@ impl Display for Topology {
         for (u_id, u_adj) in self.graph.iter().enumerate() {
             if u_adj.len() > 0 {
                 result.push_str(&u_id.to_string());
-                result.push_str(&self.get_node_type(u_id as NodeId));
+                result.push_str(" ");
+                result.push_str(self.get_node_type(u_id as NodeId));
                 result.push_str(":\t");
                 let adj = u_adj
                     .iter()
-                    .map(|id| format!("{}{}", id, self.get_node_type(*id)))
+                    .map(|id| {
+                        let mut v_str = format!("{}", id);
+                        if self.poisoned[*id as usize] {
+                            v_str.push_str("*");
+                        }
+                        v_str.push_str(" ");
+                        v_str.push_str(self.get_node_type(*id));
+                        v_str
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 result.push_str(&adj);

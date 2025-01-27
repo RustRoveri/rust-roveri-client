@@ -232,6 +232,7 @@ impl Client {
                 // We update the drop count for the interested drone.
                 // We set it as poisoned if it exceeds the DROP_THRESHOLD.
                 if let Some(&first) = header.hops.first() {
+                    //println!("INCREASING {}", first)
                     self.topology.increase_dropcount(first);
                 }
             }
@@ -272,6 +273,7 @@ impl Client {
     }
 
     fn send_fragment(&mut self, fragment: Fragment, dst: NodeId, session_id: SessionId) {
+        //println!("{}", self.topology);
         if let Some(hops) = self.topology.bfs_poisoned(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
@@ -288,7 +290,7 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else {
-            //println!("FAILED BFS WITHOUT");
+            println!("FAILED BFS POISONED");
             let _ = self.fragments_pend.add(FragmentAttempt {
                 dst,
                 session_id,
@@ -1723,8 +1725,11 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // User 2 sends message
-        let request =
-            ChatRequest::Message(USERNAME_2.clone(), USERNAME_1.clone(), MESSAGE_2.clone());
+        let request = Request::Chat(ChatRequest::Message(
+            USERNAME_2.clone(),
+            USERNAME_1.clone(),
+            MESSAGE_2.clone(),
+        ));
         message_sender_tx_2.send((
             SERVER_ID,
             to_allocvec(&request).expect("Could not convert Request to bytes"),
