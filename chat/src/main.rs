@@ -107,10 +107,15 @@ fn main() {
         message_sender_rx_1,
         message_receiver_tx_1,
     );
-    client_1.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
     let client_1_handle = thread::spawn(move || {
         client_1.run();
     });
+    command_recv_tx_client_1
+        .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+        ))
+        .expect("Cannot add drone 1 to client neighbors");
 
     // Create client 2
     let mut client_2 = Client::new(
@@ -121,10 +126,15 @@ fn main() {
         message_sender_rx_2,
         message_receiver_tx_2,
     );
-    client_2.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
     let client_2_handle = thread::spawn(move || {
         client_2.run();
     });
+    command_recv_tx_client_2
+        .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+        ))
+        .expect("Cannot add drone 1 to client neighbors");
 
     // Create drone 1
     let packet_send_1 = HashMap::new();

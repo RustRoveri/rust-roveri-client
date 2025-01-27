@@ -84,10 +84,15 @@ fn main() {
         message_sender_rx,
         message_receiver_tx,
     );
-    client.add_drone(DRONE_1_ID, packet_recv_tx_1.clone());
     let client_handle = thread::spawn(move || {
         client.run();
     });
+    command_recv_tx_client
+        .send(ClientCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+        ))
+        .expect("Cannot add drone 1 to client neighbors");
 
     // Create drone 1
     let packet_send_1 = HashMap::new();
@@ -119,9 +124,9 @@ fn main() {
         r01,
         packet_recv_rx_server,
         s10,
-        //ServerType::ContentText,
+        ServerType::ContentText,
         //ServerType::ContentMedia,
-        ServerType::Chat,
+        //ServerType::Chat,
     );
     let server_handle = thread::spawn(move || {
         server.run();

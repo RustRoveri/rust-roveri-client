@@ -17,7 +17,7 @@ pub struct Topology {
     dropcount: [DropCount; NETWORK_SIZE],
 }
 
-#[derive(PartialEq, Copy, Clone)]
+#[derive(Eq, PartialEq, Copy, Clone)]
 struct Node {
     id: NodeId,
     dropcount: DropCount,
@@ -28,8 +28,6 @@ impl Node {
         Node { id, dropcount }
     }
 }
-
-impl Eq for Node {}
 
 impl Ord for Node {
     fn cmp(&self, other: &Self) -> Ordering {
