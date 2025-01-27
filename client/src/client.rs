@@ -448,11 +448,11 @@ mod tests {
     #[test]
     fn test_begin_flood_request_1() {
         // Topology:
-        //              --- 2
-        //             /
-        // client --- 1
-        //             \
-        //              --- 3
+        //          --- d2
+        //         /
+        // c --- d1
+        //         \
+        //          --- d3
 
         // Set parameters
         const CLIENT_ID: NodeId = 70;
@@ -1054,10 +1054,10 @@ mod tests {
         const DRONE_3_ID: NodeId = 73;
         const DRONE_4_ID: NodeId = 74;
         const SERVER_ID: NodeId = 75;
-        const PDR_1: f32 = 0.0;
+        const PDR_1: f32 = 0.9;
         const PDR_2: f32 = 1.0;
-        const PDR_3: f32 = 0.0;
-        const PDR_4: f32 = 0.0;
+        const PDR_3: f32 = 0.9;
+        const PDR_4: f32 = 0.9;
 
         // Create browser
         let (message_sender_tx, message_sender_rx) = unbounded();
@@ -1274,9 +1274,9 @@ mod tests {
     #[test]
     fn test_list_request() {
         // Topology:
-        // c --- d
-        //        \
         //         --- s
+        //        /
+        // c --- d
 
         // Set parameters
         const CLIENT_ID: NodeId = 70;
@@ -1398,9 +1398,9 @@ mod tests {
     #[test]
     fn test_content_request() {
         // Topology:
-        // c --- d
-        //        \
         //         --- s
+        //        /
+        // c --- d
 
         // Set parameters
         const CLIENT_ID: NodeId = 70;
@@ -1518,7 +1518,7 @@ mod tests {
         // Topology:
         // c1 ---
         //       \
-        //        d1 --- s1
+        //        d1 --- s
         //       /
         // c2 ---
 
@@ -1790,9 +1790,9 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
     #[test]
     fn test_dropped_request() {
         // Topology:
-        // c --- d
-        //        \
         //         --- s
+        //        /
+        // c --- d
 
         // Set parameters
         const CLIENT_ID: NodeId = 70;
