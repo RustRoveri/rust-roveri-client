@@ -102,7 +102,7 @@ fn main() {
         controller_recv_rx_1,
         packet_recv_rx_1.clone(),
         packet_send_1,
-        0.99,
+        0.999,
     );
     let handle_1 = thread::spawn(move || drone_1.run());
     controller_recv_tx_1
