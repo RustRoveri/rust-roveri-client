@@ -1,5 +1,3 @@
-use queues::CircularBuffer;
-use queues::IsQueue;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::collections::BinaryHeap;
@@ -115,7 +113,7 @@ impl Topology {
     // O(nlogn)
     pub fn dijkstra(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         let mut heap = BinaryHeap::new();
-        let mut dist = [u64::MAX; NETWORK_SIZE];
+        let mut dist = [DropCount::MAX; NETWORK_SIZE];
         let mut parents = [None; NETWORK_SIZE];
         heap.push(Node::new(dst, 0));
         dist[dst as usize] = 0;
@@ -224,8 +222,6 @@ impl Display for Topology {
 #[cfg(test)]
 mod tests {
     use crate::topology::Topology;
-    use queues::CircularBuffer;
-    use queues::IsQueue;
     use std::collections::BTreeSet;
     use std::collections::VecDeque;
     use wg_2024::network::NodeId;

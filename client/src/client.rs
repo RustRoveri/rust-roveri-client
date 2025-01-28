@@ -1,12 +1,11 @@
 use crossbeam_channel::{select_biased, Receiver, Sender};
 use log::info;
-use queues::CircularBuffer;
-use queues::IsQueue;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ClientEvent;
 use rust_roveri_api::{FloodId, FragmentId, GuiMessage, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::thread;
 use std::time::Duration;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
@@ -27,8 +26,6 @@ struct FragmentAttempt {
     fragment: Fragment,
 }
 
-const BUFFER_LEN: usize = 1024;
-
 pub struct Client {
     id: NodeId,
     flood_id: FloodId,
@@ -44,7 +41,7 @@ pub struct Client {
     message_sender: Sender<GuiMessage>,
 
     // Fragments
-    fragments_pend: CircularBuffer<FragmentAttempt>,
+    fragments_pend: VecDeque<FragmentAttempt>,
     fragments_sent: HashMap<FragmentId, FragmentAttempt>,
     assemblers: HashMap<SessionId, Assembler>,
     session_id: SessionId,
@@ -70,7 +67,7 @@ impl Client {
             event_sender,
             message_receiver,
             message_sender,
-            fragments_pend: CircularBuffer::new(BUFFER_LEN),
+            fragments_pend: VecDeque::new(),
             fragments_sent: HashMap::new(),
             assemblers: HashMap::new(),
             session_id: 0,
@@ -96,7 +93,7 @@ impl Client {
 
                 // Priority 2: packets that are waiting to be sent
                 default => {
-                    if let Ok(attempt) = self.fragments_pend.remove() {
+                    if let Some(attempt) = self.fragments_pend.pop_front() {
                         self.handle_attempt(attempt);
                     }
                 }
@@ -262,7 +259,7 @@ impl Client {
             .fragments_sent
             .remove(&(session_id, nack.fragment_index))
         {
-            let _ = self.fragments_pend.add(attempt);
+            let _ = self.fragments_pend.push_back(attempt);
         } else {
             info!(
                 "Could not find attempt ({}, {})",
@@ -298,7 +295,7 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else {
-            let _ = self.fragments_pend.add(FragmentAttempt {
+            let _ = self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
                 fragment,
@@ -421,7 +418,7 @@ impl Client {
                 }
             })
             .for_each(|attempt| {
-                let _ = self.fragments_pend.add(attempt);
+                let _ = self.fragments_pend.push_back(attempt);
             });
         let _ = self.session_id.wrapping_add(1);
     }
