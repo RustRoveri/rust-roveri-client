@@ -120,10 +120,10 @@ impl Topology {
         heap.push(Node::new(dst, 0));
         dist[dst as usize] = 0;
 
-        while let Some(u) = heap.pop() {
-            for &v_id in self.graph[u.id as usize].iter() {
+        while let Some(Node { id: u_id, .. }) = heap.pop() {
+            for &v_id in self.graph[u_id as usize].iter() {
                 if v_id == src {
-                    parents[v_id as usize] = Some(u.id);
+                    parents[v_id as usize] = Some(u_id);
                     let mut hops = Vec::from([v_id]);
                     let mut curr = v_id;
                     while let Some(parent) = parents[curr as usize] {
@@ -133,22 +133,18 @@ impl Topology {
                     return Some(hops);
                 }
 
-                let v_weight = self.get_weight(v_id);
-                if matches!(self.types[v_id as usize], NodeType::Drone)
-                    && dist[u.id as usize] + v_weight < dist[v_id as usize]
+                let v_dist = dist[u_id as usize] + self.dropcount[v_id as usize];
+                if v_dist < dist[v_id as usize]
+                    && matches!(self.types[v_id as usize], NodeType::Drone)
                 {
-                    heap.push(Node::new(v_id, v_weight));
-                    dist[v_id as usize] = v_weight + dist[u.id as usize];
-                    parents[v_id as usize] = Some(u.id);
+                    dist[v_id as usize] = v_dist;
+                    parents[v_id as usize] = Some(u_id);
+                    heap.push(Node::new(v_id, v_dist));
                 }
             }
         }
 
         None
-    }
-
-    fn get_weight(&self, id: NodeId) -> DropCount {
-        self.dropcount[id as usize]
     }
 
     fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
