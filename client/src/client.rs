@@ -128,13 +128,13 @@ impl Client {
     }
 
     fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
-        self.drones.insert_drone(id, sender);
+        let _ = self.drones.insert_drone(id, sender);
         self.topology
             .insert_edge((self.id, NodeType::Client), (id, NodeType::Drone));
     }
 
     fn remove_drone(&mut self, id: NodeId) {
-        self.drones.remove_drone(id);
+        let _ = self.drones.remove_drone(id);
         self.topology.remove_edge(self.id, id);
     }
 
@@ -436,13 +436,13 @@ mod tests {
     use rust_roveri_api::ClientEvent;
     use rust_roveri_api::ContentRequest;
     use rust_roveri_api::ContentResponse;
-    use rust_roveri_api::ContentType;
+    
     use rust_roveri_api::Request;
     use rust_roveri_api::Response;
     use rust_roveri_api::ServerCommand;
     use rust_roveri_api::ServerEvent;
     use rust_roveri_api::ServerType;
-    use rust_roveri_api::{ContentId, FloodId, FragmentId, GuiMessage, SessionId};
+    
     use server::Server;
     use std::collections::HashMap;
     use std::path::PathBuf;

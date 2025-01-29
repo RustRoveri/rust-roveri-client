@@ -92,12 +92,6 @@ impl Topology {
     }
 
     // O(n)
-    pub fn increase_dropcounts(&mut self, hops: Vec<NodeId>) {
-        hops.into_iter()
-            .for_each(|hop| self.increase_dropcount(hop));
-    }
-
-    // O(n)
     pub fn decrease_dropcounts(&mut self, hops: Vec<NodeId>) {
         hops.into_iter()
             .filter(|id| matches!(self.types[*id as usize], NodeType::Drone))
@@ -145,7 +139,7 @@ impl Topology {
         None
     }
 
-    fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
+    pub fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
         TopologyBfs::new(&self, src)
     }
 
@@ -158,7 +152,7 @@ impl Topology {
     }
 }
 
-struct TopologyBfs<'a> {
+pub struct TopologyBfs<'a> {
     topology: &'a Topology,
     visited: [bool; NETWORK_SIZE],
     queue: VecDeque<NodeId>,
@@ -222,8 +216,7 @@ impl Display for Topology {
 #[cfg(test)]
 mod tests {
     use crate::topology::Topology;
-    use std::collections::BTreeSet;
-    use std::collections::VecDeque;
+
     use wg_2024::network::NodeId;
     use wg_2024::packet::NodeType;
 

@@ -59,24 +59,4 @@ impl DronePair {
             _ => None,
         }
     }
-
-    pub fn contains_drone(&self, id: NodeId) -> bool {
-        matches!(&self.drones, [Some((n, _)), _] | [_, Some((n, _))] if *n == id)
-    }
-
-    pub fn send_to_drones(&self, packet: Packet) -> Result<(), &str> {
-        match &self.drones {
-            [Some((_, sender_1)), Some((_, sender_2))] => {
-                let _ = sender_1.send(packet.clone());
-                let _ = sender_2.send(packet);
-                Ok(())
-            }
-            [Some((_, sender)), None] => {
-                let _ = sender.send(packet);
-                Ok(())
-            }
-            [None, Some(_)] => panic!("DronePair is in an unexpected state"),
-            [None, None] => Err("Client does not have neighbors"),
-        }
-    }
 }
