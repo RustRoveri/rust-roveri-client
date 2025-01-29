@@ -50,11 +50,11 @@ impl Assembler {
     }
 }
 
-impl Into<String> for Assembler {
-    fn into(self) -> String {
-        if self.is_complete() {
-            let mut result = String::with_capacity(self.count * FRAGMENT_DSIZE);
-            for fragment in self.fragments {
+impl From<Assembler> for String {
+    fn from(assembler: Assembler) -> Self {
+        if assembler.is_complete() {
+            let mut result = String::with_capacity(assembler.count * FRAGMENT_DSIZE);
+            for fragment in assembler.fragments {
                 match str::from_utf8(&fragment) {
                     Ok(fragment) => result.push_str(fragment),
                     Err(_) => panic!("Unexpected: cannot convert fragment to string"),
@@ -67,10 +67,10 @@ impl Into<String> for Assembler {
     }
 }
 
-impl Into<Vec<u8>> for Assembler {
-    fn into(self) -> Vec<u8> {
-        if self.is_complete() {
-            self.fragments.into_iter().flatten().collect()
+impl From<Assembler> for Vec<u8> {
+    fn from(assembler: Assembler) -> Self {
+        if assembler.is_complete() {
+            assembler.fragments.into_iter().flatten().collect()
         } else {
             panic!("Could not create string from incomplete assembler");
         }

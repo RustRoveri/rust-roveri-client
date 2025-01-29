@@ -17,7 +17,7 @@ use wg_2024::packet::{
 use crate::assembler::Assembler;
 use crate::drone_pair::DronePair;
 use crate::topology::Topology;
-use crate::utils::{div_up, get_fragment_id};
+use crate::utils::get_fragment_id;
 
 #[derive(Clone, Debug)]
 struct FragmentAttempt {
@@ -259,7 +259,7 @@ impl Client {
             .fragments_sent
             .remove(&(session_id, nack.fragment_index))
         {
-            let _ = self.fragments_pend.push_back(attempt);
+            self.fragments_pend.push_back(attempt);
         } else {
             info!(
                 "Could not find attempt ({}, {})",
@@ -286,7 +286,7 @@ impl Client {
             let packet = Packet {
                 routing_header,
                 pack_type,
-                session_id: session_id,
+                session_id,
             };
 
             let Some(&next_id) = packet.routing_header.hops.get(1) else {
@@ -295,7 +295,7 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else {
-            let _ = self.fragments_pend.push_back(FragmentAttempt {
+            self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
                 fragment,
@@ -400,7 +400,7 @@ impl Client {
             return;
         }
 
-        let total_n_fragments = div_up(data.len(), FRAGMENT_DSIZE) as u64;
+        let total_n_fragments = data.len().div_ceil(FRAGMENT_DSIZE) as u64;
         data.chunks(FRAGMENT_DSIZE)
             .enumerate()
             .map(|(index, data)| {
@@ -418,7 +418,7 @@ impl Client {
                 }
             })
             .for_each(|attempt| {
-                let _ = self.fragments_pend.push_back(attempt);
+                self.fragments_pend.push_back(attempt);
             });
         let _ = self.session_id.wrapping_add(1);
     }
@@ -436,13 +436,13 @@ mod tests {
     use rust_roveri_api::ClientEvent;
     use rust_roveri_api::ContentRequest;
     use rust_roveri_api::ContentResponse;
-    
+
     use rust_roveri_api::Request;
     use rust_roveri_api::Response;
     use rust_roveri_api::ServerCommand;
     use rust_roveri_api::ServerEvent;
     use rust_roveri_api::ServerType;
-    
+
     use server::Server;
     use std::collections::HashMap;
     use std::path::PathBuf;

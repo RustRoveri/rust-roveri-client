@@ -140,7 +140,7 @@ impl Topology {
     }
 
     pub fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
-        TopologyBfs::new(&self, src)
+        TopologyBfs::new(self, src)
     }
 
     pub fn get_node_type(&self, id: NodeId) -> &str {
@@ -168,7 +168,7 @@ impl<'a> TopologyBfs<'a> {
     }
 }
 
-impl<'a> Iterator for TopologyBfs<'a> {
+impl Iterator for TopologyBfs<'_> {
     type Item = NodeId;
     fn next(&mut self) -> Option<NodeId> {
         while let Some(u) = self.queue.pop_front() {
@@ -193,7 +193,7 @@ impl Display for Topology {
     fn fmt(&self, fmt: &mut Formatter) -> Result<(), Error> {
         let mut result = String::new();
         for (u_id, u_adj) in self.graph.iter().enumerate() {
-            if u_adj.len() > 0 {
+            if !u_adj.is_empty() {
                 result.push_str(&format!(
                     "{} ({}) ({}):\t",
                     u_id,

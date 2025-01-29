@@ -25,15 +25,24 @@ impl DronePair {
                     Ok(())
                 }
             }
-            [None, None] => Ok(self.drones[0] = Some((id, sender))),
+            [None, None] => {
+                self.drones[0] = Some((id, sender));
+                Ok(())
+            }
             [None, Some(_)] => panic!("DronePair is in an unexpected state"),
         }
     }
 
     pub fn remove_drone(&mut self, id: NodeId) -> Result<(), String> {
         match &self.drones {
-            [Some((n, _)), _] if *n == id => Ok(self.drones[0] = take(&mut self.drones[1])),
-            [_, Some((n, _))] if *n == id => Ok(self.drones[1] = None),
+            [Some((n, _)), _] if *n == id => {
+                self.drones[0] = take(&mut self.drones[1]);
+                Ok(())
+            }
+            [_, Some((n, _))] if *n == id => {
+                self.drones[1] = None;
+                Ok(())
+            }
             _ => Err(format!("Could not find drone with id {}", id)),
         }
     }
