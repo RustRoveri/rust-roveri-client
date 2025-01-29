@@ -39,7 +39,7 @@ impl Assembler {
             }
         } else {
             Err(format!(
-                "Fragment capacity ({}) is not the same as the message ({})",
+                "Fragment capacity ({}) does not match the message ({}) capacity",
                 capacity, self.capacity,
             ))
         }
@@ -50,23 +50,6 @@ impl Assembler {
     }
 }
 
-impl From<Assembler> for String {
-    fn from(assembler: Assembler) -> Self {
-        if assembler.is_complete() {
-            let mut result = String::with_capacity(assembler.count * FRAGMENT_DSIZE);
-            for fragment in assembler.fragments {
-                match str::from_utf8(&fragment) {
-                    Ok(fragment) => result.push_str(fragment),
-                    Err(_) => panic!("Unexpected: cannot convert fragment to string"),
-                }
-            }
-            result
-        } else {
-            panic!("Could not create string from incomplete assembler");
-        }
-    }
-}
-
 impl From<Assembler> for Vec<u8> {
     fn from(assembler: Assembler) -> Self {
         if assembler.is_complete() {
@@ -74,5 +57,138 @@ impl From<Assembler> for Vec<u8> {
         } else {
             panic!("Could not create string from incomplete assembler");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::assembler::Assembler;
+    use wg_2024::packet::{Fragment, FRAGMENT_DSIZE};
+
+    #[test]
+    fn test_assembler_new() {
+        let fragment = Fragment::new(5, 10, [0; FRAGMENT_DSIZE]);
+        let assembler = Assembler::new(fragment);
+        assert!(assembler.is_some());
+    }
+
+    #[test]
+    fn test_assembler_malformed_new() {
+        const FRAGMENT_INDEX: u64 = 10;
+        const MESSAGE_SIZE: u64 = 5;
+        let fragment = Fragment::new(FRAGMENT_INDEX, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let assembler = Assembler::new(fragment);
+        assert!(assembler.is_none());
+    }
+
+    #[test]
+    fn test_assembler_malformed_index() {
+        const FRAGMENT_1_INDEX: u64 = 0;
+        const FRAGMENT_2_INDEX: u64 = 11;
+        const MESSAGE_SIZE: u64 = 10;
+
+        let fragment = Fragment::new(FRAGMENT_1_INDEX, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let mut assembler = Assembler::new(fragment).expect("Could not create assembler");
+
+        let fragment = Fragment::new(FRAGMENT_2_INDEX, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let result = assembler.insert_fragment(fragment);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_assembler_malformed_capacity() {
+        const FRAGMENT_1_INDEX: u64 = 0;
+        const MESSAGE_SIZE_1: u64 = 10;
+        const FRAGMENT_2_INDEX: u64 = 1;
+        const MESSAGE_SIZE_2: u64 = 11;
+
+        let fragment = Fragment::new(FRAGMENT_1_INDEX, MESSAGE_SIZE_1, [0; FRAGMENT_DSIZE]);
+        let mut assembler = Assembler::new(fragment).expect("Could not create assembler");
+
+        let fragment = Fragment::new(FRAGMENT_2_INDEX, MESSAGE_SIZE_2, [0; FRAGMENT_DSIZE]);
+        let result = assembler.insert_fragment(fragment);
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_assembler_is_complete_1() {
+        const MESSAGE_SIZE: u64 = 200;
+
+        let fragment = Fragment::new(0, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let mut assembler = Assembler::new(fragment).expect("Could not create assembler");
+
+        for index in 1..MESSAGE_SIZE {
+            let fragment = Fragment::new(index, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+            let result = assembler.insert_fragment(fragment);
+            assert!(result.is_ok());
+        }
+
+        assert!(assembler.is_complete());
+
+        let data: Vec<u8> = assembler.into();
+        assert_eq!(data, vec![0; MESSAGE_SIZE as usize * FRAGMENT_DSIZE]);
+    }
+
+    #[test]
+    fn test_assembler_is_complete_2() {
+        const MESSAGE_SIZE: u64 = 200;
+        const START_INDEX: u64 = 30;
+
+        let fragment = Fragment::new(START_INDEX, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let mut assembler = Assembler::new(fragment).expect("Could not create assembler");
+
+        for index in (0..MESSAGE_SIZE).filter(|index| *index != START_INDEX) {
+            let fragment = Fragment::new(index, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+            let result = assembler.insert_fragment(fragment);
+            assert!(result.is_ok());
+        }
+
+        assert!(assembler.is_complete());
+
+        let data: Vec<u8> = assembler.into();
+        assert_eq!(data, vec![0; MESSAGE_SIZE as usize * FRAGMENT_DSIZE]);
+    }
+
+    #[test]
+    fn test_assembler_is_complete_3() {
+        const MESSAGE_SIZE: u64 = 200;
+        const START_INDEX: u64 = 30;
+        const MISSING_INDEX: u64 = 40;
+
+        let fragment = Fragment::new(START_INDEX, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let mut assembler = Assembler::new(fragment).expect("Could not create assembler");
+
+        for index in
+            (0..MESSAGE_SIZE).filter(|index| *index != START_INDEX && *index != MISSING_INDEX)
+        {
+            let fragment = Fragment::new(index, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+            let result = assembler.insert_fragment(fragment);
+            assert!(result.is_ok());
+        }
+
+        assert!(!assembler.is_complete());
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_assembler_is_complete_4() {
+        const MESSAGE_SIZE: u64 = 200;
+        const START_INDEX: u64 = 30;
+        const MISSING_INDEX: u64 = 40;
+
+        let fragment = Fragment::new(START_INDEX, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+        let mut assembler = Assembler::new(fragment).expect("Could not create assembler");
+
+        for index in
+            (0..MESSAGE_SIZE).filter(|index| *index != START_INDEX && *index != MISSING_INDEX)
+        {
+            let fragment = Fragment::new(index, MESSAGE_SIZE, [0; FRAGMENT_DSIZE]);
+            let result = assembler.insert_fragment(fragment);
+            assert!(result.is_ok());
+        }
+
+        let data: Vec<u8> = assembler.into();
     }
 }
