@@ -1,4 +1,3 @@
-use std::str;
 use wg_2024::packet::{Fragment, FRAGMENT_DSIZE};
 
 pub struct Assembler {

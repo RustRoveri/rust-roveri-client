@@ -35,7 +35,7 @@ impl Ord for Node {
 
 impl PartialOrd for Node {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        other.dropcount.partial_cmp(&self.dropcount)
+        Some(self.cmp(other))
     }
 }
 
@@ -139,6 +139,7 @@ impl Topology {
         None
     }
 
+    #[allow(dead_code)]
     pub fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
         TopologyBfs::new(self, src)
     }
@@ -158,6 +159,7 @@ pub struct TopologyBfs<'a> {
     queue: VecDeque<NodeId>,
 }
 
+#[allow(dead_code)]
 impl<'a> TopologyBfs<'a> {
     fn new(topology: &'a Topology, src: NodeId) -> Self {
         Self {
@@ -168,6 +170,7 @@ impl<'a> TopologyBfs<'a> {
     }
 }
 
+#[allow(dead_code)]
 impl Iterator for TopologyBfs<'_> {
     type Item = NodeId;
     fn next(&mut self) -> Option<NodeId> {
