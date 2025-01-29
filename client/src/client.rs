@@ -587,25 +587,22 @@ mod tests {
         client.handle_packet(packet_1.clone());
         client.handle_packet(packet_2.clone());
 
-        match (packet_1.pack_type, packet_2.pack_type) {
-            (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) => {
-                let vec_1 = [
-                    (CLIENT_ID, NodeType::Client),
-                    (DRONE_1_ID, NodeType::Drone),
-                    (DRONE_2_ID, NodeType::Drone),
-                ];
-                let vec_2 = [
-                    (CLIENT_ID, NodeType::Client),
-                    (DRONE_1_ID, NodeType::Drone),
-                    (DRONE_3_ID, NodeType::Drone),
-                ];
+        if let (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) = (packet_1.pack_type, packet_2.pack_type) {
+            let vec_1 = [
+                (CLIENT_ID, NodeType::Client),
+                (DRONE_1_ID, NodeType::Drone),
+                (DRONE_2_ID, NodeType::Drone),
+            ];
+            let vec_2 = [
+                (CLIENT_ID, NodeType::Client),
+                (DRONE_1_ID, NodeType::Drone),
+                (DRONE_3_ID, NodeType::Drone),
+            ];
 
-                assert!(
-                    (res_1.path_trace == vec_1 && res_2.path_trace == vec_2)
-                        || (res_1.path_trace == vec_2 && res_2.path_trace == vec_1)
-                );
-            }
-            _ => {}
+            assert!(
+                (res_1.path_trace == vec_1 && res_2.path_trace == vec_2)
+                    || (res_1.path_trace == vec_2 && res_2.path_trace == vec_1)
+            );
         }
 
         // Crash the drones
@@ -614,9 +611,9 @@ mod tests {
         let _ = controller_recv_tx_2.send(DroneCommand::Crash);
         let _ = controller_recv_tx_3.send(DroneCommand::Crash);
 
-        let _ = assert!(handle_1.join().is_ok(), "Drone 1 panicked");
-        let _ = assert!(handle_2.join().is_ok(), "Drone 2 panicked");
-        let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
+        assert!(handle_1.join().is_ok(), "Drone 1 panicked");
+        assert!(handle_2.join().is_ok(), "Drone 2 panicked");
+        assert!(handle_3.join().is_ok(), "Drone 3 panicked");
     }
 
     #[test]
@@ -797,26 +794,23 @@ mod tests {
         client.handle_packet(packet_1.clone());
         client.handle_packet(packet_2.clone());
 
-        match (packet_1.pack_type, packet_2.pack_type) {
-            (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) => {
-                let vec_1 = [
-                    (CLIENT_ID, NodeType::Client),
-                    (DRONE_1_ID, NodeType::Drone),
-                    (SERVER_ID, NodeType::Client),
-                ];
-                let vec_2 = [
-                    (CLIENT_ID, NodeType::Client),
-                    (DRONE_2_ID, NodeType::Drone),
-                    (DRONE_3_ID, NodeType::Drone),
-                    (SERVER_ID, NodeType::Client),
-                ];
+        if let (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) = (packet_1.pack_type, packet_2.pack_type) {
+            let vec_1 = [
+                (CLIENT_ID, NodeType::Client),
+                (DRONE_1_ID, NodeType::Drone),
+                (SERVER_ID, NodeType::Client),
+            ];
+            let vec_2 = [
+                (CLIENT_ID, NodeType::Client),
+                (DRONE_2_ID, NodeType::Drone),
+                (DRONE_3_ID, NodeType::Drone),
+                (SERVER_ID, NodeType::Client),
+            ];
 
-                assert!(
-                    (res_1.path_trace == vec_1 && res_2.path_trace == vec_2)
-                        || (res_1.path_trace == vec_2 && res_2.path_trace == vec_1)
-                );
-            }
-            _ => {}
+            assert!(
+                (res_1.path_trace == vec_1 && res_2.path_trace == vec_2)
+                    || (res_1.path_trace == vec_2 && res_2.path_trace == vec_1)
+            );
         }
 
         // Crash the drones
@@ -825,9 +819,9 @@ mod tests {
         let _ = controller_recv_tx_2.send(DroneCommand::Crash);
         let _ = controller_recv_tx_3.send(DroneCommand::Crash);
 
-        let _ = assert!(handle_1.join().is_ok(), "Drone 1 panicked");
-        let _ = assert!(handle_2.join().is_ok(), "Drone 2 panicked");
-        let _ = assert!(handle_3.join().is_ok(), "Drone 3 panicked");
+        assert!(handle_1.join().is_ok(), "Drone 1 panicked");
+        assert!(handle_2.join().is_ok(), "Drone 2 panicked");
+        assert!(handle_3.join().is_ok(), "Drone 3 panicked");
     }
 
     #[test]
