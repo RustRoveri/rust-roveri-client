@@ -8,6 +8,8 @@ use regex::Regex;
 use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
+use rust_roveri_api::Request;
+use rust_roveri_api::Response;
 use rust_roveri_api::{ContentName, FloodId, GuiMessage};
 use std::collections::VecDeque;
 use std::thread;
@@ -17,8 +19,6 @@ use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
     FRAGMENT_DSIZE,
 };
-use rust_roveri_api::Request;
-use rust_roveri_api::Response;
 
 use crate::undo_stack::UndoStack;
 
@@ -144,14 +144,20 @@ impl Browser {
     /// parsable, otherwise it returns an `ErrorPage`
     fn handle_text_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-            let re = Regex::new(r"\[(\d+/\S+)\]").unwrap();
+            let re = Regex::new(r"\[(\d+/\S+)\]|# (.*)\n").unwrap();
             let mut tokens = Vec::new();
             let mut start = 0;
             for caps in re.captures_iter(&text) {
-                if let Some(needle) = caps.get(1) {
-                    tokens.push(Token::Text(text[start..needle.start() - 1].to_string()));
-                    tokens.push(Token::Link(needle.as_str().to_string()));
-                    start = needle.end() + 1;
+                if let Some(link) = caps.get(1) {
+                    tokens.push(Token::Text(text[start..link.start() - 1].to_string()));
+                    tokens.push(Token::Link(link.as_str().to_string()));
+                    start = link.end() + 1;
+                }
+
+                if let Some(title) = caps.get(2) {
+                    tokens.push(Token::Text(text[start..title.start() - 2].to_string()));
+                    tokens.push(Token::Title(title.as_str().to_string()));
+                    start = title.end() + 1;
                 }
             }
             tokens.push(Token::Text(text[start..].to_string()));
@@ -340,6 +346,7 @@ impl TextPage {
 enum Token {
     Text(String),
     Link(String),
+    Title(String),
 }
 
 impl BrowserPage for TextPage {
@@ -358,6 +365,9 @@ impl BrowserPage for TextPage {
                                 events.push_back(BrowserEvent::Visit(link.clone()));
                                 events.push_back(BrowserEvent::UndoStack(link.clone()));
                             }
+                        }
+                        Token::Title(title) => {
+                            ui.heading(title);
                         }
                     };
                 });
