@@ -1,7 +1,6 @@
 use crate::browser::egui::Key;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
-use eframe::App;
 use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
 use regex::Regex;
@@ -10,15 +9,9 @@ use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::Request;
 use rust_roveri_api::Response;
-use rust_roveri_api::{ContentName, FloodId, GuiMessage};
+use rust_roveri_api::{ContentName, GuiMessage};
 use std::collections::VecDeque;
-use std::thread;
-use std::time::Duration;
-use wg_2024::network::{NodeId, SourceRoutingHeader};
-use wg_2024::packet::{
-    Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
-    FRAGMENT_DSIZE,
-};
+use wg_2024::network::NodeId;
 
 use crate::undo_stack::UndoStack;
 
@@ -106,7 +99,7 @@ impl Browser {
     /// Creates a new page generated based on the result of the conversion of
     /// the request to bytes
     fn send_request(&mut self, server: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
-        let Ok(mut bytes) = to_allocvec(&Request::Content(request)) else {
+        let Ok(bytes) = to_allocvec(&Request::Content(request)) else {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
 
@@ -116,7 +109,7 @@ impl Browser {
 
     /// Handles a response received by the client, returns a new page generated
     /// based on response received
-    fn handle_response(&mut self, server: NodeId, mut response: Vec<u8>) -> Box<dyn BrowserPage> {
+    fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> Box<dyn BrowserPage> {
         let Ok(Response::Content(response)) = from_bytes::<Response>(&response) else {
             return ErrorPage::new(format!(
                 "Malformed response received by <NodeId> '{}'",
