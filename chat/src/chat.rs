@@ -1,29 +1,19 @@
-use crate::chat::egui::Key;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use eframe::egui::Widget;
-use eframe::App;
 use postcard::{from_bytes, to_allocvec};
 use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
 use rust_roveri_api::ClientListError;
-use rust_roveri_api::ContentResponse;
-use rust_roveri_api::ContentType;
 use rust_roveri_api::LoginError;
 use rust_roveri_api::LogoutError;
 use rust_roveri_api::MessageError;
 use rust_roveri_api::Password;
 use rust_roveri_api::RegisterError;
 use rust_roveri_api::UserName;
-use rust_roveri_api::{ContentName, FloodId, GuiMessage};
+use rust_roveri_api::GuiMessage;
 use std::collections::VecDeque;
-use std::thread;
-use std::time::Duration;
-use wg_2024::network::{NodeId, SourceRoutingHeader};
-use wg_2024::packet::{
-    Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
-    FRAGMENT_DSIZE,
-};
+use wg_2024::network::NodeId;
 use rust_roveri_api::Request;
 use rust_roveri_api::Response;
 use rust_roveri_api::ClientGui;
@@ -531,7 +521,7 @@ impl ChatPage for MessagesPage {
                 events.push_back(ChatEvent::ClientList(self.server, self.src.clone()))
             }
 
-            if self.message.len() > 0 && submit.clicked() {
+            if !self.message.is_empty() && submit.clicked() {
                 events.push_back(ChatEvent::SendMessage(
                     self.server,
                     self.src.clone(),
