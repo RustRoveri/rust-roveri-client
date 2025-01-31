@@ -26,6 +26,7 @@ use wg_2024::packet::{
 };
 use rust_roveri_api::Request;
 use rust_roveri_api::Response;
+use rust_roveri_api::ClientGui;
 
 enum ChatEvent {
     SetPage(Box<dyn ChatPage>),
@@ -44,7 +45,6 @@ pub struct Chat {
     message_receiver: Receiver<GuiMessage>,
     events: ChatEvents,
     page: Box<dyn ChatPage>,
-    position: egui::Pos2,
 
     // Error message
     error: String,
@@ -58,7 +58,6 @@ impl Chat {
             message_receiver,
             events: VecDeque::new(),
             page: LoginPage::new(),
-            position: egui::Pos2::new(0.0, 0.0),
             error: String::new(),
             error_show: false,
         }
@@ -166,8 +165,10 @@ impl Chat {
             }
         }
     }
+}
 
-    pub fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+impl ClientGui for Chat {
+    fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Use dynamic dispatch do draw page
         self.page.ui(&mut self.events, ctx, ui);
 

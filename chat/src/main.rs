@@ -11,6 +11,7 @@ use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ClientEvent;
+use rust_roveri_api::ClientGui;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::ServerCommand;
@@ -32,7 +33,7 @@ use wg_2024::packet::{
 };
 
 pub struct MyApp {
-    windows: Vec<Chat>,
+    windows: Vec<Box<dyn ClientGui>>,
 }
 
 impl MyApp {
@@ -47,7 +48,7 @@ impl MyApp {
         message_sender: Sender<GuiMessage>,
         message_receiver: Receiver<GuiMessage>,
     ) {
-        let window = Chat::new(message_sender, message_receiver);
+        let window = Box::new(Chat::new(message_sender, message_receiver));
         self.windows.push(window);
     }
 }
@@ -112,8 +113,8 @@ fn main() {
     });
     command_recv_tx_client_1
         .send(ClientCommand::AddDrone(
-                DRONE_1_ID,
-                packet_recv_tx_1.clone(),
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
         ))
         .expect("Cannot add drone 1 to client neighbors");
 
@@ -131,8 +132,8 @@ fn main() {
     });
     command_recv_tx_client_2
         .send(ClientCommand::AddDrone(
-                DRONE_1_ID,
-                packet_recv_tx_1.clone(),
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
         ))
         .expect("Cannot add drone 1 to client neighbors");
 
@@ -172,8 +173,8 @@ fn main() {
         r01,
         packet_recv_rx_server,
         s10,
-        //ServerType::Chat,
-        ServerType::ContentText,
+        ServerType::Chat,
+        //ServerType::ContentText,
         //ServerType::ContentMedia,
     );
     let server_handle = thread::spawn(move || {

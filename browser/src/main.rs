@@ -17,14 +17,15 @@ use wg_2024::controller::DroneEvent;
 use wg_2024::drone::Drone;
 use wg_2024::network::NodeId;
 use wg_2024::packet::Packet;
+use rust_roveri_api::ClientGui;
 
 struct MyApp {
-    browser: Browser,
+    browser: Box<dyn ClientGui>,
 }
 
 impl MyApp {
     fn new(browser: Browser) -> Self {
-        Self { browser }
+        Self { browser: Box::new(browser) }
     }
 }
 

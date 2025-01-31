@@ -188,6 +188,6 @@ mod tests {
             assert!(result.is_ok());
         }
 
-        let data: Vec<u8> = assembler.into();
+        let _: Vec<u8> = assembler.into();
     }
 }

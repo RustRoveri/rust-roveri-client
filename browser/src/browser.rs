@@ -5,6 +5,7 @@ use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
 use regex::Regex;
 use rust_roveri_api::ContentRequest;
+use rust_roveri_api::ClientGui;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::Request;
@@ -178,8 +179,11 @@ impl Browser {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
 
+}
+
+impl ClientGui for Browser {
     /// Shows the interface for the browser and updates the internal state
-    pub fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Draw top bar
         ui.horizontal(|ui| {
             // Go to previous page
