@@ -199,7 +199,7 @@ impl Browser {
             // Search bar
             let text_edit_id = egui::Id::new("search_bar");
             ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
-            ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+            // ui.memory_mut(|mem| mem.request_focus(text_edit_id));
 
             // Search button
             if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
