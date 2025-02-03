@@ -136,14 +136,20 @@ impl Client {
     }
 
     fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
-        let _ = self.drones.insert_drone(id, sender);
-        self.topology
-            .insert_edge((self.id, NodeType::Client), (id, NodeType::Drone));
+        if let Err(error) = self.drones.insert_drone(id, sender) {
+            let _ = self.event_sender.send(ClientEvent::Error(error));
+        } else {
+            self.topology
+                .insert_edge((self.id, NodeType::Client), (id, NodeType::Drone));
+        }
     }
 
     fn remove_drone(&mut self, id: NodeId) {
-        let _ = self.drones.remove_drone(id);
-        self.topology.remove_edge(self.id, id);
+        if let Err(error) = self.drones.remove_drone(id) {
+            let _ = self.event_sender.send(ClientEvent::Error(error));
+        } else {
+            self.topology.remove_edge(self.id, id);
+        }
     }
 
     fn handle_packet(&mut self, packet: Packet) {
