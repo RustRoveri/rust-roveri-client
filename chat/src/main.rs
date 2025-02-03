@@ -7,10 +7,11 @@ use rust_roveri::RustRoveri;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ClientEvent;
 use rust_roveri_api::ClientGui;
+use rust_roveri_api::ClientGuiMessage;
+use rust_roveri_api::GuiClientMessage;
 use rust_roveri_api::ServerCommand;
 use rust_roveri_api::ServerEvent;
 use rust_roveri_api::ServerType;
-use rust_roveri_api::GuiMessage;
 use server::Server;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -39,8 +40,8 @@ impl MyApp {
 
     pub fn add_client(
         &mut self,
-        message_sender: Sender<GuiMessage>,
-        message_receiver: Receiver<GuiMessage>,
+        message_sender: Sender<GuiClientMessage>,
+        message_receiver: Receiver<ClientGuiMessage>,
     ) {
         let window = Box::new(Chat::new(message_sender, message_receiver));
         self.windows.push(window);

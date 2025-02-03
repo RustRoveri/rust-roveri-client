@@ -5,6 +5,7 @@ use eframe::egui;
 use rust_roveri::RustRoveri;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ClientEvent;
+use rust_roveri_api::ClientGui;
 use rust_roveri_api::ServerCommand;
 use rust_roveri_api::ServerEvent;
 use rust_roveri_api::ServerType;
@@ -17,7 +18,6 @@ use wg_2024::controller::DroneEvent;
 use wg_2024::drone::Drone;
 use wg_2024::network::NodeId;
 use wg_2024::packet::Packet;
-use rust_roveri_api::ClientGui;
 
 struct MyApp {
     browser: Box<dyn ClientGui>,
@@ -25,7 +25,9 @@ struct MyApp {
 
 impl MyApp {
     fn new(browser: Browser) -> Self {
-        Self { browser: Box::new(browser) }
+        Self {
+            browser: Box::new(browser),
+        }
     }
 }
 
@@ -79,8 +81,8 @@ fn main() {
     });
     command_recv_tx_client
         .send(ClientCommand::AddDrone(
-                DRONE_1_ID,
-                packet_recv_tx_1.clone(),
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
         ))
         .expect("Cannot add drone 1 to client neighbors");
 

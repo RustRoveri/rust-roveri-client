@@ -58,13 +58,16 @@ mod tests {
         stack.push(string_3.clone());
         stack.push(string_4.clone());
 
-        assert_eq!(stack.stack, vec![
-            String::new(),
-            string_1.clone(),
-            string_2.clone(),
-            string_3.clone(),
-            string_4.clone(),
-        ]);
+        assert_eq!(
+            stack.stack,
+            vec![
+                String::new(),
+                string_1.clone(),
+                string_2.clone(),
+                string_3.clone(),
+                string_4.clone(),
+            ]
+        );
         assert_eq!(stack.index, 4);
     }
 
@@ -112,13 +115,10 @@ mod tests {
         let string_6 = String::from("truncate");
         stack.push(string_5.clone());
         stack.push(string_6.clone());
-        assert_eq!(stack.stack, vec![
-            String::new(),
-            string_1,
-            string_2,
-            string_5,
-            string_6,
-        ]);
+        assert_eq!(
+            stack.stack,
+            vec![String::new(), string_1, string_2, string_5, string_6,]
+        );
         assert_eq!(stack.index, 4);
     }
 }

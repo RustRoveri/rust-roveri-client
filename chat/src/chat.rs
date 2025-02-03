@@ -4,19 +4,21 @@ use eframe::egui::Widget;
 use postcard::{from_bytes, to_allocvec};
 use rust_roveri_api::ChatRequest;
 use rust_roveri_api::ChatResponse;
+use rust_roveri_api::ClientGui;
+use rust_roveri_api::ClientGuiMessage;
 use rust_roveri_api::ClientListError;
+use rust_roveri_api::GuiClientMessage;
 use rust_roveri_api::LoginError;
 use rust_roveri_api::LogoutError;
 use rust_roveri_api::MessageError;
 use rust_roveri_api::Password;
 use rust_roveri_api::RegisterError;
-use rust_roveri_api::UserName;
-use rust_roveri_api::GuiMessage;
-use std::collections::VecDeque;
-use wg_2024::network::NodeId;
 use rust_roveri_api::Request;
 use rust_roveri_api::Response;
-use rust_roveri_api::ClientGui;
+use rust_roveri_api::UserName;
+use std::collections::VecDeque;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use wg_2024::network::NodeId;
 
 enum ChatEvent {
     SetPage(Box<dyn ChatPage>),
@@ -31,8 +33,8 @@ enum ChatEvent {
 type ChatEvents = VecDeque<ChatEvent>;
 
 pub struct Chat {
-    message_sender: Sender<GuiMessage>,
-    message_receiver: Receiver<GuiMessage>,
+    message_sender: Sender<GuiClientMessage>,
+    message_receiver: Receiver<ClientGuiMessage>,
     events: ChatEvents,
     page: Box<dyn ChatPage>,
 
@@ -42,7 +44,10 @@ pub struct Chat {
 }
 
 impl Chat {
-    pub fn new(message_sender: Sender<GuiMessage>, message_receiver: Receiver<GuiMessage>) -> Self {
+    pub fn new(
+        message_sender: Sender<GuiClientMessage>,
+        message_receiver: Receiver<ClientGuiMessage>,
+    ) -> Self {
         Self {
             message_sender,
             message_receiver,
@@ -56,7 +61,10 @@ impl Chat {
     fn send_request(&mut self, server: NodeId, request: ChatRequest) {
         println!("Sending request {:?} to {}", request, server);
         if let Ok(bytes) = to_allocvec(&Request::Chat(request)) {
-            self.message_sender.send((server, bytes));
+            self.message_sender.send(GuiClientMessage::Message {
+                dst: server,
+                data: bytes,
+            });
         } else {
             self.events
                 .push_back(ChatEvent::Error("Could not serialize request".to_string()));
@@ -177,8 +185,12 @@ impl ClientGui for Chat {
         }
 
         // Receive message
-        if let Ok((server, response)) = self.message_receiver.try_recv() {
-            self.handle_response(server, response);
+        if let Ok(message) = self.message_receiver.try_recv() {
+            match message {
+                ClientGuiMessage::Message { src, data } => self.handle_response(src, data),
+                ClientGuiMessage::ServerTypes(servers) => panic!("Unimplemented"),
+                ClientGuiMessage::Error(error) => self.events.push_back(ChatEvent::Error(error)),
+            }
         }
 
         // Handle events
@@ -469,10 +481,6 @@ impl MessagesPage {
             message: String::new(),
         })
     }
-
-    fn send_message(&mut self, content: String) {
-        self.messages.push(Message { me: true, content });
-    }
 }
 
 impl ChatPage for MessagesPage {
@@ -487,9 +495,9 @@ impl ChatPage for MessagesPage {
 
             for message in self.messages.iter() {
                 if message.me {
-                    ui.label(format!("Me: {}", &message.content));
+                    ui.label(egui::RichText::new(format!("Me: {}", &message.content)).strong());
                 } else {
-                    ui.colored_label(egui::Color32::GRAY, &message.content);
+                    ui.label(&message.content);
                 }
             }
 

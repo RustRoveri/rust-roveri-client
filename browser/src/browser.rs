@@ -4,13 +4,14 @@ use eframe::egui;
 use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
 use regex::Regex;
-use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ClientGui;
+use rust_roveri_api::ContentName;
+use rust_roveri_api::ContentRequest;
 use rust_roveri_api::ContentResponse;
 use rust_roveri_api::ContentType;
 use rust_roveri_api::Request;
 use rust_roveri_api::Response;
-use rust_roveri_api::{ContentName, GuiMessage};
+use rust_roveri_api::{ClientGuiMessage, GuiClientMessage};
 use std::collections::VecDeque;
 use wg_2024::network::NodeId;
 
@@ -42,11 +43,11 @@ fn query(server: NodeId, content: &ContentName) -> Query {
 
 pub struct Browser {
     /// The channel handle that is used to send data to the low level client
-    message_sender: Sender<GuiMessage>,
+    message_sender: Sender<GuiClientMessage>,
 
     /// The channel handle that is used to retrieve data from the low level
     /// client
-    message_receiver: Receiver<GuiMessage>,
+    message_receiver: Receiver<ClientGuiMessage>,
 
     /// The current query that is used to specify the target of the request
     query: Query,
@@ -63,7 +64,10 @@ pub struct Browser {
 
 impl Browser {
     /// Creates a new Browser
-    pub fn new(message_sender: Sender<GuiMessage>, message_receiver: Receiver<GuiMessage>) -> Self {
+    pub fn new(
+        message_sender: Sender<GuiClientMessage>,
+        message_receiver: Receiver<ClientGuiMessage>,
+    ) -> Self {
         Self {
             message_sender,
             message_receiver,
@@ -104,7 +108,11 @@ impl Browser {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
 
-        self.message_sender.send((server, bytes));
+        self.message_sender.send(GuiClientMessage::Message {
+            dst: server,
+            data: bytes,
+        });
+
         LoadingPage::new()
     }
 
@@ -178,7 +186,6 @@ impl Browser {
     fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
-
 }
 
 impl ClientGui for Browser {
@@ -218,9 +225,18 @@ impl ClientGui for Browser {
         self.page.ui(&mut self.events, ctx, ui);
 
         // Try to read messages (add state to queue to maintain the same order)
-        if let Ok((server, response)) = self.message_receiver.try_recv() {
-            let page = self.handle_response(server, response);
-            self.events.push_back(BrowserEvent::SetPage(page));
+        if let Ok(message) = self.message_receiver.try_recv() {
+            match message {
+                ClientGuiMessage::Message { src, data } => {
+                    let page = self.handle_response(src, data);
+                    self.events.push_back(BrowserEvent::SetPage(page));
+                }
+                ClientGuiMessage::ServerTypes(servers) => panic!("Unimplemented"),
+                ClientGuiMessage::Error(error) => {
+                    let page = ErrorPage::new(error);
+                    self.events.push_back(BrowserEvent::SetPage(page));
+                }
+            }
         }
 
         // Handle events

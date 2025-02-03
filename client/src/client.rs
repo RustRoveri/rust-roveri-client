@@ -2,7 +2,8 @@ use crossbeam_channel::{select_biased, Receiver, Sender};
 use log::info;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ClientEvent;
-use rust_roveri_api::{FloodId, FragmentId, GuiMessage, SessionId};
+use rust_roveri_api::{ClientGuiMessage, GuiClientMessage};
+use rust_roveri_api::{FloodId, FragmentId, SessionId};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -37,8 +38,8 @@ pub struct Client {
     packet_receiver: Receiver<Packet>,
     command_receiver: Receiver<ClientCommand>,
     event_sender: Sender<ClientEvent>,
-    message_receiver: Receiver<GuiMessage>,
-    message_sender: Sender<GuiMessage>,
+    message_receiver: Receiver<GuiClientMessage>,
+    message_sender: Sender<ClientGuiMessage>,
 
     // Fragments
     fragments_pend: VecDeque<FragmentAttempt>,
@@ -53,8 +54,8 @@ impl Client {
         packet_receiver: Receiver<Packet>,
         command_receiver: Receiver<ClientCommand>,
         event_sender: Sender<ClientEvent>,
-        message_receiver: Receiver<GuiMessage>,
-        message_sender: Sender<GuiMessage>,
+        message_receiver: Receiver<GuiClientMessage>,
+        message_sender: Sender<ClientGuiMessage>,
     ) -> Self {
         Self {
             id,
@@ -93,8 +94,8 @@ impl Client {
 
                 // Priority 2: commands received from the client GUI
                 recv(self.message_receiver) -> message => {
-                    if let Ok((dst, data)) = message {
-                        self.send_message(dst, data);
+                    if let Ok(message) = message {
+                        self.handle_message(message);
                     }
                 }
 
@@ -105,6 +106,13 @@ impl Client {
                     }
                 }
             );
+        }
+    }
+
+    fn handle_message(&mut self, message: GuiClientMessage) {
+        match message {
+            GuiClientMessage::Message { dst, data } => self.send_message(dst, data),
+            GuiClientMessage::ServerTypes => panic!("Unimplemented"),
         }
     }
 
@@ -176,7 +184,7 @@ impl Client {
                 if let Some(assembler) = Assembler::new(fragment) {
                     vacant.insert(assembler);
                 } else {
-                    info!("Malformed fragment (ignored)");
+                    panic!("Malformed fragment (ignored)");
                 }
                 result
             }
@@ -192,9 +200,12 @@ impl Client {
                 ),
             };
             if let Some(&sender) = header.hops.first() {
-                let _ = self.message_sender.send((sender, message));
+                let _ = self.message_sender.send(ClientGuiMessage::Message {
+                    src: sender,
+                    data: message,
+                });
             } else {
-                panic!("Hops vector the received fragment is empty");
+                panic!("Hops vector of the received fragment is empty");
             }
         }
 
@@ -261,7 +272,7 @@ impl Client {
         {
             self.fragments_pend.push_back(attempt);
         } else {
-            info!(
+            panic!(
                 "Could not find attempt ({}, {})",
                 session_id, nack.fragment_index
             );
@@ -290,7 +301,7 @@ impl Client {
             };
 
             let Some(&next_id) = packet.routing_header.hops.get(1) else {
-                panic!("Destination is client")
+                panic!("Unexpected: destination is client");
             };
 
             self.send_packet_to_drone(packet, next_id);
@@ -396,8 +407,9 @@ impl Client {
 
     fn send_message(&mut self, dst: NodeId, data: Vec<u8>) {
         if dst == self.id {
-            info!("Destination is client");
-            return;
+            let _ = self
+                .message_sender
+                .send(ClientGuiMessage::Error("Destination is client".to_string()));
         }
 
         let total_n_fragments = data.len().div_ceil(FRAGMENT_DSIZE) as u64;
@@ -587,7 +599,9 @@ mod tests {
         client.handle_packet(packet_1.clone());
         client.handle_packet(packet_2.clone());
 
-        if let (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) = (packet_1.pack_type, packet_2.pack_type) {
+        if let (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) =
+            (packet_1.pack_type, packet_2.pack_type)
+        {
             let vec_1 = [
                 (CLIENT_ID, NodeType::Client),
                 (DRONE_1_ID, NodeType::Drone),
@@ -794,7 +808,9 @@ mod tests {
         client.handle_packet(packet_1.clone());
         client.handle_packet(packet_2.clone());
 
-        if let (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) = (packet_1.pack_type, packet_2.pack_type) {
+        if let (PacketType::FloodResponse(res_1), PacketType::FloodResponse(res_2)) =
+            (packet_1.pack_type, packet_2.pack_type)
+        {
             let vec_1 = [
                 (CLIENT_ID, NodeType::Client),
                 (DRONE_1_ID, NodeType::Drone),
