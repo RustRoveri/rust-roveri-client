@@ -446,15 +446,15 @@ mod tests {
     use rust_roveri_api::ChatResponse;
     use rust_roveri_api::ClientCommand;
     use rust_roveri_api::ClientEvent;
+    use rust_roveri_api::ClientGuiMessage;
     use rust_roveri_api::ContentRequest;
     use rust_roveri_api::ContentResponse;
-
+    use rust_roveri_api::GuiClientMessage;
     use rust_roveri_api::Request;
     use rust_roveri_api::Response;
     use rust_roveri_api::ServerCommand;
     use rust_roveri_api::ServerEvent;
     use rust_roveri_api::ServerType;
-
     use server::Server;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -1012,15 +1012,19 @@ mod tests {
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        message_sender_tx.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // Receive list response
-        let (id, data) = message_receiver_rx
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::List(_))) => {}
             _ => panic!("Response is not a ContentResponse of List"),
@@ -1243,15 +1247,19 @@ mod tests {
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        message_sender_tx.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // Receive list response
-        let (id, data) = message_receiver_rx
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::List(_))) => {}
             _ => panic!("Response is not a ContentResponse of List"),
@@ -1507,15 +1515,19 @@ mod tests {
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        message_sender_tx.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // Receive list response
-        let (id, data) = message_receiver_rx
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::List(_))) => {}
             _ => panic!("Response is not a ContentResponse of List"),
@@ -1633,15 +1645,19 @@ mod tests {
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        message_sender_tx.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // Receive list response
-        let (id, data) = message_receiver_rx
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::List(_))) => {}
             _ => panic!("Response is not a ContentResponse of List"),
@@ -1751,15 +1767,19 @@ mod tests {
 
         // Send content request
         let request = Request::Content(ContentRequest::Content("Cargo.toml".to_string()));
-        message_sender_tx.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // Receive content response
-        let (id, data) = message_receiver_rx
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx
             .recv()
-            .expect("Client did not receive a ContentResponse");
+            .expect("Client did not receive a ContentResponse")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::Content(name, ctype, bytes))) => {
                 let text = String::from_utf8(bytes.to_vec())
@@ -1916,15 +1936,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 1 registers
         let request = Request::Chat(ChatRequest::Register(USERNAME_1.clone(), PASSWORD_1));
-        message_sender_tx_1.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx_1.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // User 1 receives client list
-        let (id, data) = message_receiver_rx_1
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx_1
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::ClientList(username, usernames))) => {
                 assert_eq!(username, USERNAME_1);
@@ -1935,15 +1959,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 2 registers
         let request = Request::Chat(ChatRequest::Register(USERNAME_2.clone(), PASSWORD_2));
-        message_sender_tx_2.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx_2.send(GuiClientMessage::Message {
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // User 2 receives client list
-        let (id, data) = message_receiver_rx_2
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx_2
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::ClientList(username, usernames))) => {
                 assert_eq!(username, USERNAME_2);
@@ -1970,15 +1998,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             USERNAME_2.clone(),
             MESSAGE_1.clone(),
         ));
-        message_sender_tx_1.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx_1.send(GuiClientMessage::Message{
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // User 2 receives message
-        let (id, data) = message_receiver_rx_2
+        let ClientGuiMessage::Message{src, data} = message_receiver_rx_2
             .recv()
-            .expect("User 2 did not receive a Response");
+            .expect("User 2 did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::Message(username, message))) => {
                 assert_eq!(username, USERNAME_1);
@@ -1993,15 +2025,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             USERNAME_1.clone(),
             MESSAGE_2.clone(),
         ));
-        message_sender_tx_2.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx_2.send(GuiClientMessage::Message{
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // User 1 receives message
-        let (id, data) = message_receiver_rx_1
+        let ClientGuiMessage::Message{src, data} = message_receiver_rx_1
             .recv()
-            .expect("User 1 did not receive a Response");
+            .expect("User 1 did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::Message(username, message))) => {
                 assert_eq!(username, USERNAME_2);
@@ -2012,15 +2048,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 1 logs out
         let request = Request::Chat(ChatRequest::Logout(USERNAME_1.clone()));
-        message_sender_tx_1.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx_1.send(GuiClientMessage::Message{
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // User 1 receives ChatResponse
-        let (id, data) = message_receiver_rx_1
+        let ClientGuiMessage::Message{src, data} = message_receiver_rx_1
             .recv()
-            .expect("User 1 did not receive a Response");
+            .expect("User 1 did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::LogoutSuccess(username))) => {
                 assert_eq!(username, USERNAME_1);
@@ -2030,15 +2070,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 2 logs out
         let request = Request::Chat(ChatRequest::Logout(USERNAME_2.clone()));
-        message_sender_tx_2.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx_2.send(GuiClientMessage::Message{
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // User 2 receives ChatResponse
-        let (id, data) = message_receiver_rx_2
+        let ClientGuiMessage::Message{src, data} = message_receiver_rx_2
             .recv()
-            .expect("User 2 did not receive a Response");
+            .expect("User 2 did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::LogoutSuccess(username))) => {
                 assert_eq!(username, USERNAME_2);
@@ -2154,15 +2198,19 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         let USERNAME = "a".repeat(200);
         let PASSWORD = "b".repeat(200);
         let request = Request::Chat(ChatRequest::Register(USERNAME.clone(), PASSWORD));
-        message_sender_tx.send((
-            SERVER_ID,
-            to_allocvec(&request).expect("Could not convert Request to bytes"),
-        ));
+        message_sender_tx.send(GuiClientMessage::Message{
+            dst: SERVER_ID,
+            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+        });
 
         // Receive client list
-        let (id, data) = message_receiver_rx
+        let ClientGuiMessage::Message{src, data} = message_receiver_rx
             .recv()
-            .expect("Client did not receive a Response");
+            .expect("Client did not receive a Response")
+        else {
+            panic!("Did not receive a ClientGuiMessage");
+        };
+        assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Chat(ChatResponse::ClientList(username, usernames))) => {
                 assert_eq!(username, USERNAME);
