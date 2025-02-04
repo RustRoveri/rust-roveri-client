@@ -1,7 +1,6 @@
 use crate::browser::egui::Key;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
-use image::GenericImageView;
 use postcard::{from_bytes, to_allocvec};
 use regex::Regex;
 use rust_roveri_api::ClientGui;
@@ -226,17 +225,13 @@ impl ClientGui for Browser {
 
         // Try to read messages (add state to queue to maintain the same order)
         if let Ok(message) = self.message_receiver.try_recv() {
-            match message {
-                ClientGuiMessage::Message { src, data } => {
-                    let page = self.handle_response(src, data);
-                    self.events.push_back(BrowserEvent::SetPage(page));
+            let page = match message {
+                ClientGuiMessage::Message { src, data } => self.handle_response(src, data),
+                ClientGuiMessage::DestinationIsClient => {
+                    ErrorPage::new("Destination is client".to_string())
                 }
-                ClientGuiMessage::ServerTypes(servers) => panic!("Unimplemented"),
-                ClientGuiMessage::Error(error) => {
-                    let page = ErrorPage::new(error);
-                    self.events.push_back(BrowserEvent::SetPage(page));
-                }
-            }
+            };
+            self.events.push_back(BrowserEvent::SetPage(page));
         }
 
         // Handle events

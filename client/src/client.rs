@@ -110,10 +110,8 @@ impl Client {
     }
 
     fn handle_message(&mut self, message: GuiClientMessage) {
-        match message {
-            GuiClientMessage::Message { dst, data } => self.send_message(dst, data),
-            GuiClientMessage::ServerTypes => panic!("Unimplemented"),
-        }
+        let GuiClientMessage::Message { dst, data } = message;
+        self.send_message(dst, data);
     }
 
     fn handle_attempt(&mut self, attempt: FragmentAttempt) {
@@ -415,7 +413,7 @@ impl Client {
         if dst == self.id {
             let _ = self
                 .message_sender
-                .send(ClientGuiMessage::Error("Destination is client".to_string()));
+                .send(ClientGuiMessage::DestinationIsClient);
         }
 
         let total_n_fragments = data.len().div_ceil(FRAGMENT_DSIZE) as u64;
@@ -2004,13 +2002,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             USERNAME_2.clone(),
             MESSAGE_1.clone(),
         ));
-        message_sender_tx_1.send(GuiClientMessage::Message{
+        message_sender_tx_1.send(GuiClientMessage::Message {
             dst: SERVER_ID,
             data: to_allocvec(&request).expect("Could not convert Request to bytes"),
         });
 
         // User 2 receives message
-        let ClientGuiMessage::Message{src, data} = message_receiver_rx_2
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx_2
             .recv()
             .expect("User 2 did not receive a Response")
         else {
@@ -2031,13 +2029,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             USERNAME_1.clone(),
             MESSAGE_2.clone(),
         ));
-        message_sender_tx_2.send(GuiClientMessage::Message{
+        message_sender_tx_2.send(GuiClientMessage::Message {
             dst: SERVER_ID,
             data: to_allocvec(&request).expect("Could not convert Request to bytes"),
         });
 
         // User 1 receives message
-        let ClientGuiMessage::Message{src, data} = message_receiver_rx_1
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx_1
             .recv()
             .expect("User 1 did not receive a Response")
         else {
@@ -2054,13 +2052,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 1 logs out
         let request = Request::Chat(ChatRequest::Logout(USERNAME_1.clone()));
-        message_sender_tx_1.send(GuiClientMessage::Message{
+        message_sender_tx_1.send(GuiClientMessage::Message {
             dst: SERVER_ID,
             data: to_allocvec(&request).expect("Could not convert Request to bytes"),
         });
 
         // User 1 receives ChatResponse
-        let ClientGuiMessage::Message{src, data} = message_receiver_rx_1
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx_1
             .recv()
             .expect("User 1 did not receive a Response")
         else {
@@ -2076,13 +2074,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 2 logs out
         let request = Request::Chat(ChatRequest::Logout(USERNAME_2.clone()));
-        message_sender_tx_2.send(GuiClientMessage::Message{
+        message_sender_tx_2.send(GuiClientMessage::Message {
             dst: SERVER_ID,
             data: to_allocvec(&request).expect("Could not convert Request to bytes"),
         });
 
         // User 2 receives ChatResponse
-        let ClientGuiMessage::Message{src, data} = message_receiver_rx_2
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx_2
             .recv()
             .expect("User 2 did not receive a Response")
         else {
@@ -2204,13 +2202,13 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         let USERNAME = "a".repeat(200);
         let PASSWORD = "b".repeat(200);
         let request = Request::Chat(ChatRequest::Register(USERNAME.clone(), PASSWORD));
-        message_sender_tx.send(GuiClientMessage::Message{
+        message_sender_tx.send(GuiClientMessage::Message {
             dst: SERVER_ID,
             data: to_allocvec(&request).expect("Could not convert Request to bytes"),
         });
 
         // Receive client list
-        let ClientGuiMessage::Message{src, data} = message_receiver_rx
+        let ClientGuiMessage::Message { src, data } = message_receiver_rx
             .recv()
             .expect("Client did not receive a Response")
         else {

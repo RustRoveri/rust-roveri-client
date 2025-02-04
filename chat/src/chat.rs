@@ -188,8 +188,9 @@ impl ClientGui for Chat {
         if let Ok(message) = self.message_receiver.try_recv() {
             match message {
                 ClientGuiMessage::Message { src, data } => self.handle_response(src, data),
-                ClientGuiMessage::ServerTypes(servers) => panic!("Unimplemented"),
-                ClientGuiMessage::Error(error) => self.events.push_back(ChatEvent::Error(error)),
+                ClientGuiMessage::DestinationIsClient => self
+                    .events
+                    .push_back(ChatEvent::Error("Destination is client".to_string())),
             }
         }
 
