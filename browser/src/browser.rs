@@ -209,7 +209,6 @@ impl ClientGui for Browser {
             // Search bar
             let text_edit_id = egui::Id::new("search_bar");
             ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
-            // ui.memory_mut(|mem| mem.request_focus(text_edit_id));
 
             // Search button
             if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
@@ -227,6 +226,9 @@ impl ClientGui for Browser {
         if let Ok(message) = self.message_receiver.try_recv() {
             let page = match message {
                 ClientGuiMessage::Message { src, data } => self.handle_response(src, data),
+                ClientGuiMessage::DestinationNotFound => ErrorPage::new(
+                    "Destination not found, the request was taking too much time".to_string(),
+                ),
                 ClientGuiMessage::DestinationIsClient => {
                     ErrorPage::new("Destination is client".to_string())
                 }

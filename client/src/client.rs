@@ -20,11 +20,14 @@ use crate::drone_pair::DronePair;
 use crate::topology::Topology;
 use crate::utils::get_fragment_id;
 
+const ATTEMPTS_LIMIT: usize = 512;
+
 #[derive(Clone, Debug)]
 struct FragmentAttempt {
     dst: NodeId,
     session_id: SessionId,
     fragment: Fragment,
+    attempts: usize,
 }
 
 pub struct Client {
@@ -119,7 +122,12 @@ impl Client {
             (attempt.session_id, attempt.fragment.fragment_index),
             attempt.clone(),
         );
-        self.send_fragment(attempt.fragment, attempt.dst, attempt.session_id);
+        self.send_fragment(
+            attempt.fragment,
+            attempt.dst,
+            attempt.session_id,
+            attempt.attempts,
+        );
     }
 
     fn handle_command(&mut self, command: ClientCommand) {
@@ -293,7 +301,13 @@ impl Client {
         }
     }
 
-    fn send_fragment(&mut self, fragment: Fragment, dst: NodeId, session_id: SessionId) {
+    fn send_fragment(
+        &mut self,
+        fragment: Fragment,
+        dst: NodeId,
+        session_id: SessionId,
+        attempts: usize,
+    ) {
         if let Some(hops) = self.topology.dijkstra(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
@@ -309,13 +323,18 @@ impl Client {
             };
 
             self.send_packet_to_drone(packet, next_id);
-        } else {
+        } else if attempts < ATTEMPTS_LIMIT {
             self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
                 fragment,
+                attempts: attempts + 1,
             });
             self.begin_flood_request();
+        } else {
+            let _ = self
+                .message_sender
+                .send(ClientGuiMessage::DestinationNotFound);
         }
     }
 
@@ -431,6 +450,7 @@ impl Client {
                     dst,
                     session_id: self.session_id,
                     fragment,
+                    attempts: 0,
                 }
             })
             .for_each(|attempt| {

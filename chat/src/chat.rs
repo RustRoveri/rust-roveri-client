@@ -188,6 +188,9 @@ impl ClientGui for Chat {
         if let Ok(message) = self.message_receiver.try_recv() {
             match message {
                 ClientGuiMessage::Message { src, data } => self.handle_response(src, data),
+                ClientGuiMessage::DestinationNotFound => self.events.push_back(ChatEvent::Error(
+                    "Destination nout found, the request was taking too much time".to_string(),
+                )),
                 ClientGuiMessage::DestinationIsClient => self
                     .events
                     .push_back(ChatEvent::Error("Destination is client".to_string())),
