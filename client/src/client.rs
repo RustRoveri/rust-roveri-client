@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::thread;
 use std::time::Duration;
+use std::time::Instant;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
@@ -20,8 +21,10 @@ use crate::drone_pair::DronePair;
 use crate::topology::Topology;
 use crate::utils::get_fragment_id;
 
-// Wait 5s before dropping attempt
-const ATTEMPTS_LIMIT: usize = 50;
+// Generally a failing fragment taks (ATTEMPTS_LIMIT * FLOOD_DURATION) ms
+// before being dropped
+const ATTEMPTS_LIMIT: usize = 10;
+const FLOOD_DURATION: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug)]
 struct FragmentAttempt {
@@ -359,7 +362,7 @@ impl Client {
             self.flood_id += 1;
         }
         self.topology.clear();
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(FLOOD_DURATION);
     }
 
     fn get_flood_request(&self) -> Packet {
