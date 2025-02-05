@@ -25,6 +25,9 @@ enum BrowserEvent {
     /// Push a query into the undo stack (performed when visiting a new page)
     UndoStack(Query),
 
+    /// Cancel request from client
+    CancelRequest,
+
     /// Display a page in the ui
     SetPage(Box<dyn BrowserPage>),
 }
@@ -206,6 +209,13 @@ impl ClientGui for Browser {
                 }
             }
 
+            // Cancel request
+            if ui.button("Cancel").clicked() {
+                if let Some(query) = self.undo_stack.next() {
+                    self.events.push_back(BrowserEvent::CancelRequest);
+                }
+            }
+
             // Search bar
             let text_edit_id = egui::Id::new("search_bar");
             ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
@@ -245,6 +255,9 @@ impl ClientGui for Browser {
                 }
                 BrowserEvent::UndoStack(query) => {
                     self.undo_stack.push(query);
+                }
+                BrowserEvent::CancelRequest => {
+                    self.message_sender.send(GuiClientMessage::CancelRequest);
                 }
                 BrowserEvent::SetPage(page) => {
                     self.page = page;
