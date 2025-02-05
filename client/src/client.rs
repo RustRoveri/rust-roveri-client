@@ -284,7 +284,7 @@ impl Client {
         {
             self.fragments_pend.push_back(attempt);
         } else {
-            panic!(
+            log::error!(
                 "Could not find attempt ({}, {})",
                 session_id, nack.fragment_index
             );
