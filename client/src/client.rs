@@ -20,7 +20,8 @@ use crate::drone_pair::DronePair;
 use crate::topology::Topology;
 use crate::utils::get_fragment_id;
 
-const ATTEMPTS_LIMIT: usize = 128;
+// Wait 5s before dropping attempt
+const ATTEMPTS_LIMIT: usize = 50;
 
 #[derive(Clone, Debug)]
 struct FragmentAttempt {

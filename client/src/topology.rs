@@ -106,6 +106,10 @@ impl Topology {
 
     // O(nlogn)
     pub fn dijkstra(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
+        if !matches!(self.types[dst as usize], NodeType::Server) {
+            return None;
+        }
+
         let mut heap = BinaryHeap::new();
         let mut dist = [DropCount::MAX; NETWORK_SIZE];
         let mut parents = [None; NETWORK_SIZE];
