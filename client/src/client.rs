@@ -325,6 +325,7 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else if attempts < ATTEMPTS_LIMIT {
+            println!("FIRST IF {}", self.topology);
             // We should increment the attempt only when the routing fails,
             // this is because if we increment it everytime we send a fragment
             // we will also count attempt fails that happen due to high pdr,
@@ -338,6 +339,7 @@ impl Client {
             });
             self.begin_flood_request();
         } else {
+            println!("SECOND IF {}", self.topology);
             let _ = self
                 .message_sender
                 .send(ClientGuiMessage::DestinationNotFound);
