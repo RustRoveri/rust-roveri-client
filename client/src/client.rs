@@ -324,6 +324,11 @@ impl Client {
 
             self.send_packet_to_drone(packet, next_id);
         } else if attempts < ATTEMPTS_LIMIT {
+            // We should increment the attempt only when the routing fails,
+            // this is because if we increment it everytime we send a fragment
+            // we will also count attempt fails that happen due to high pdr,
+            // where instead we want tackle the situation where the destination
+            // is an unexistent node
             self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
