@@ -114,8 +114,10 @@ impl Client {
     }
 
     fn handle_message(&mut self, message: GuiClientMessage) {
-        let GuiClientMessage::Message { dst, data } = message;
-        self.send_message(dst, data);
+        match message {
+            GuiClientMessage::Message { dst, data } => self.send_message(dst, data),
+            GuiClientMessage::CancelRequest => self.fragments_pend.clear(),
+        }
     }
 
     fn handle_attempt(&mut self, attempt: FragmentAttempt) {
@@ -331,7 +333,7 @@ impl Client {
             // this is because if we increment it everytime we send a fragment
             // we will also count attempt fails that happen due to high pdr,
             // where instead we want tackle the situation where the destination
-            // is an unexistent node
+            // is an unexistent node or it's a drone
             self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
