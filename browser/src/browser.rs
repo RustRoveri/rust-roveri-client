@@ -211,9 +211,8 @@ impl ClientGui for Browser {
 
             // Cancel request
             if ui.button("Cancel").clicked() {
-                if let Some(query) = self.undo_stack.next() {
-                    self.events.push_back(BrowserEvent::CancelRequest);
-                }
+                self.events.push_back(BrowserEvent::CancelRequest);
+                self.events.push_back(BrowserEvent::Visit(String::new()));
             }
 
             // Search bar
