@@ -24,7 +24,7 @@ use crate::utils::get_fragment_id;
 // Generally a failing fragment taks (ATTEMPTS_LIMIT * FLOOD_DURATION) ms
 // before being dropped
 const ATTEMPTS_LIMIT: usize = 10;
-const FLOOD_DURATION: Duration = Duration::from_millis(10);
+const FLOOD_DURATION: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug)]
 struct FragmentAttempt {
@@ -53,6 +53,7 @@ pub struct Client {
     fragments_sent: HashMap<FragmentId, FragmentAttempt>,
     assemblers: HashMap<SessionId, Assembler>,
     session_id: SessionId,
+    last_flood: Instant,
 }
 
 impl Client {
@@ -79,6 +80,7 @@ impl Client {
             fragments_sent: HashMap::new(),
             assemblers: HashMap::new(),
             session_id: 0,
+            last_flood: Instant::now() - FLOOD_DURATION,
         }
     }
 
@@ -330,13 +332,7 @@ impl Client {
             };
 
             self.send_packet_to_drone(packet, next_id);
-        } else if attempts < ATTEMPTS_LIMIT {
-            println!("FIRST IF {}", self.topology);
-            // We should increment the attempt only when the routing fails,
-            // this is because if we increment it everytime we send a fragment
-            // we will also count attempt fails that happen due to high pdr,
-            // where instead we want tackle the situation where the destination
-            // is an unexistent node or it's a drone
+        } else {
             self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
@@ -344,25 +340,45 @@ impl Client {
                 attempts: attempts + 1,
             });
             self.begin_flood_request();
-        } else {
-            println!("SECOND IF {}", self.topology);
-            let _ = self
-                .message_sender
-                .send(ClientGuiMessage::DestinationNotFound);
         }
+
+
+        //if attempts < ATTEMPTS_LIMIT {
+        //    //println!("FIRST IF {}", self.topology);
+        //    // We should increment the attempt only when the routing fails,
+        //    // this is because if we increment it everytime we send a fragment
+        //    // we will also count attempt fails that happen due to high pdr,
+        //    // where instead we want tackle the situation where the destination
+        //    // is an unexistent node or it's a drone
+        //    self.fragments_pend.push_back(FragmentAttempt {
+        //        dst,
+        //        session_id,
+        //        fragment,
+        //        attempts: attempts + 1,
+        //    });
+        //    self.begin_flood_request();
+        //} else {
+        //    //println!("SECOND IF {}", self.topology);
+        //    let _ = self
+        //        .message_sender
+        //        .send(ClientGuiMessage::DestinationNotFound);
+        //}
     }
 
     fn begin_flood_request(&mut self) {
-        if let Some(first) = self.drones.get_first() {
-            self.send_packet_to_sender(self.get_flood_request(), first);
-            self.flood_id += 1;
+        if self.last_flood.elapsed() >= FLOOD_DURATION {
+            if let Some(first) = self.drones.get_first() {
+                self.send_packet_to_sender(self.get_flood_request(), first);
+                self.flood_id += 1;
+            }
+            if let Some(second) = self.drones.get_second() {
+                self.send_packet_to_sender(self.get_flood_request(), second);
+                self.flood_id += 1;
+            }
+            self.topology.clear();
+            self.last_flood = Instant::now();
+            //thread::sleep(FLOOD_DURATION);
         }
-        if let Some(second) = self.drones.get_second() {
-            self.send_packet_to_sender(self.get_flood_request(), second);
-            self.flood_id += 1;
-        }
-        self.topology.clear();
-        thread::sleep(FLOOD_DURATION);
     }
 
     fn get_flood_request(&self) -> Packet {
