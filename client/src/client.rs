@@ -311,6 +311,7 @@ impl Client {
         if let Some(hops) = self.topology.dijkstra(self.id, dst) {
             let routing_header = SourceRoutingHeader { hop_index: 1, hops };
 
+            println!("SENDING FRAGMENT {}", fragment);
             let pack_type = PacketType::MsgFragment(fragment);
             let packet = Packet {
                 routing_header,
