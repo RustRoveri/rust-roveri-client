@@ -140,7 +140,7 @@ fn main() {
         ))
         .expect("Cannot add drone 1 to server 1 neighbors");
     command_recv_tx_server_1.send(ServerCommand::SetMediaPath(PathBuf::from(
-        "../media/2001_a_space_odissey_text_build",
+        "../content/2001_a_space_odissey_text_build",
     )));
 
     // Create server 2
@@ -161,7 +161,7 @@ fn main() {
         ))
         .expect("Cannot add drone 1 to server 2 neighbors");
     command_recv_tx_server_2.send(ServerCommand::SetMediaPath(PathBuf::from(
-        "../media/2001_a_space_odissey_media",
+        "../content/2001_a_space_odissey_media",
     )));
 
     let options = eframe::NativeOptions::default();

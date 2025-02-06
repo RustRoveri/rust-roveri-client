@@ -1,8 +1,8 @@
 #!/bin/bash
 
 INPUT_DIR=${1%/}
-echo $INPUT_DIR
 OUTPUT_DIR=$INPUT_DIR"_build"
+echo $OUTPUT_DIR
 MEDIA_SERVER=$2
 
 mkdir -p "$OUTPUT_DIR"
