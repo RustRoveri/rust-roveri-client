@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::thread;
 use std::time::Duration;
-use std::time::Instant;
 use wg_2024::network::{NodeId, SourceRoutingHeader};
 use wg_2024::packet::{
     Ack, FloodRequest, FloodResponse, Fragment, Nack, NackType, NodeType, Packet, PacketType,
