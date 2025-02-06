@@ -121,7 +121,11 @@ impl Client {
     fn handle_message(&mut self, message: GuiClientMessage) {
         match message {
             GuiClientMessage::Message { dst, data } => self.send_message(dst, data),
-            GuiClientMessage::CancelRequest => self.fragments_pend.clear(),
+            GuiClientMessage::CancelRequest => {
+                self.fragments_pend.clear();
+                self.fragments_sent.clear();
+                self.assemblers.clear();
+            }
         }
     }
 
@@ -332,7 +336,10 @@ impl Client {
             };
 
             self.send_packet_to_drone(packet, next_id);
-        } else {
+        } else if attempts < ATTEMPTS_LIMIT {
+            // We should increment the attempt only when the routing fails.
+            // Since this means that the destination is either unexistent or
+            // it's a drone.
             self.fragments_pend.push_back(FragmentAttempt {
                 dst,
                 session_id,
@@ -340,29 +347,11 @@ impl Client {
                 attempts: attempts + 1,
             });
             self.begin_flood_request();
+        } else {
+            let _ = self
+                .message_sender
+                .send(ClientGuiMessage::DestinationNotFound);
         }
-
-
-        //if attempts < ATTEMPTS_LIMIT {
-        //    //println!("FIRST IF {}", self.topology);
-        //    // We should increment the attempt only when the routing fails,
-        //    // this is because if we increment it everytime we send a fragment
-        //    // we will also count attempt fails that happen due to high pdr,
-        //    // where instead we want tackle the situation where the destination
-        //    // is an unexistent node or it's a drone
-        //    self.fragments_pend.push_back(FragmentAttempt {
-        //        dst,
-        //        session_id,
-        //        fragment,
-        //        attempts: attempts + 1,
-        //    });
-        //    self.begin_flood_request();
-        //} else {
-        //    //println!("SECOND IF {}", self.topology);
-        //    let _ = self
-        //        .message_sender
-        //        .send(ClientGuiMessage::DestinationNotFound);
-        //}
     }
 
     fn begin_flood_request(&mut self) {
@@ -2434,9 +2423,9 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         controller_recv_tx_2.send(DroneCommand::Crash);
         command_recv_tx_server.send(ServerCommand::Crash);
 
-        //assert!(client_handle.join().is_ok());
-        //assert!(handle_1.join().is_ok());
-        //assert!(handle_2.join().is_ok());
-        //assert!(server_handle.join().is_ok());
+        assert!(client_handle.join().is_ok());
+        assert!(handle_1.join().is_ok());
+        assert!(handle_2.join().is_ok());
+        assert!(server_handle.join().is_ok());
     }
 }
