@@ -344,6 +344,7 @@ impl ListPage {
 
 impl BrowserPage for ListPage {
     fn ui(&mut self, events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.heading(format!("Index of server {}", self.server));
         for name in self.names.iter() {
             if ui.link(name).clicked() {
                 let query = query(self.server, name);
