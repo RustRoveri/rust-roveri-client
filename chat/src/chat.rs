@@ -17,7 +17,6 @@ use rust_roveri_api::Request;
 use rust_roveri_api::Response;
 use rust_roveri_api::UserName;
 use std::collections::VecDeque;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use wg_2024::network::NodeId;
 
 enum ChatEvent {
@@ -61,7 +60,7 @@ impl Chat {
     fn send_request(&mut self, server: NodeId, request: ChatRequest) {
         println!("Sending request {:?} to {}", request, server);
         if let Ok(bytes) = to_allocvec(&Request::Chat(request)) {
-            self.message_sender.send(GuiClientMessage::Message {
+            let _ = self.message_sender.send(GuiClientMessage::Message {
                 dst: server,
                 data: bytes,
             });
@@ -239,7 +238,7 @@ trait ChatPage {
     );
 
     // If you are not in the MessagesPage you should ignore messages
-    fn receive_message(&mut self, sender: UserName, content: String) {
+    fn receive_message(&mut self, _sender: UserName, _content: String) {
         log::info!("Ignoring message")
     }
 }
@@ -268,7 +267,7 @@ impl SignupPage {
 }
 
 impl ChatPage for SignupPage {
-    fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, events: &mut ChatEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Sign up to a chat server");
 
         ui.horizontal(|ui| {
@@ -352,7 +351,7 @@ impl LoginPage {
 }
 
 impl ChatPage for LoginPage {
-    fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, events: &mut ChatEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Log into a chat server");
 
         ui.horizontal(|ui| {
@@ -419,14 +418,10 @@ impl ClientsPage {
             clients,
         })
     }
-
-    fn set_clients(&mut self, clients: Vec<UserName>) {
-        self.clients = clients;
-    }
 }
 
 impl ChatPage for ClientsPage {
-    fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, events: &mut ChatEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading(format!("Client list for server '{}'", self.server));
         if ui.button("Log out").clicked() {
             events.push_back(ChatEvent::Logout(self.server, self.username.clone()));
@@ -488,7 +483,7 @@ impl MessagesPage {
 }
 
 impl ChatPage for MessagesPage {
-    fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, events: &mut ChatEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading(format!(
             "Chatting with '{}' at '{}'",
             &self.dst, &self.server

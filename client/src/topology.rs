@@ -10,6 +10,7 @@ const NETWORK_SIZE: usize = NodeId::MAX as usize;
 type DropCount = u64;
 
 pub struct Topology {
+    id: NodeId,
     graph: [BTreeSet<NodeId>; NETWORK_SIZE],
     types: [NodeType; NETWORK_SIZE],
     dropcount: [DropCount; NETWORK_SIZE],
@@ -40,10 +41,15 @@ impl PartialOrd for Node {
 }
 
 impl Topology {
-    pub fn new() -> Self {
+    pub fn new(id: NodeId) -> Self {
         Self {
+            id,
             graph: [const { BTreeSet::new() }; NETWORK_SIZE],
-            types: [NodeType::Drone; NETWORK_SIZE],
+            types: {
+                let mut types = [NodeType::Drone; NETWORK_SIZE];
+                types[id as usize] = NodeType::Client;
+                types
+            },
             dropcount: [0; NETWORK_SIZE],
         }
     }
@@ -56,8 +62,12 @@ impl Topology {
         let v_index = v_id as usize;
 
         // Set node types
-        self.types[u_index] = u_type;
-        self.types[v_index] = v_type;
+        if u_id != self.id {
+            self.types[u_index] = u_type;
+        }
+        if v_id != self.id {
+            self.types[v_index] = v_type;
+        }
 
         // Set edge
         self.graph[u_index].insert(v_id);
@@ -104,9 +114,28 @@ impl Topology {
             });
     }
 
-    // O(nlogn)
+    /// Find route using Dijkstra algorithm
+    ///
+    /// # Arguments
+    ///
+    /// - `src`: The id of the source node of the route (must be a Client)
+    /// - `dst`: The id of the destination node of the route (must be a Server)
+    ///
+    /// # Return value
+    ///
+    /// - `Some(Vec<NodeId>)`: if a route from the Client `src` to the Server `dst` exist
+    /// - `None`: if `src` is not a Client or if `dst` is not a Server or if a route from source to destination does not exist
+    ///
+    /// # Complexity
+    ///
+    /// - `O(nlogn)`
+    ///
     pub fn dijkstra(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         if !matches!(self.types[dst as usize], NodeType::Server) {
+            return None;
+        }
+
+        if !matches!(self.types[src as usize], NodeType::Client) {
             return None;
         }
 
@@ -253,7 +282,7 @@ mod tests {
         const SERVER: (NodeId, NodeType) = (SERVER_ID, NodeType::Server);
 
         // Add edges
-        let mut topology = Topology::new();
+        let mut topology = Topology::new(CLIENT_ID);
         topology.insert_edge(CLIENT, DRONE_1);
         topology.insert_edge(DRONE_1, DRONE_2);
         topology.insert_edge(DRONE_1, DRONE_3);
@@ -296,7 +325,7 @@ mod tests {
         const DRONE: (NodeId, NodeType) = (DRONE_ID, NodeType::Drone);
         const SERVER_2: (NodeId, NodeType) = (SERVER_2_ID, NodeType::Server);
 
-        let mut topology = Topology::new();
+        let mut topology = Topology::new(CLIENT_ID);
         topology.insert_edge(CLIENT, SERVER_1);
         topology.insert_edge(SERVER_1, DRONE);
         topology.insert_edge(DRONE, SERVER_2);
@@ -328,7 +357,7 @@ mod tests {
         const DRONE_4: (NodeId, NodeType) = (DRONE_4_ID, NodeType::Drone);
         const SERVER: (NodeId, NodeType) = (SERVER_ID, NodeType::Server);
 
-        let mut topology = Topology::new();
+        let mut topology = Topology::new(CLIENT_ID);
         topology.insert_edge(CLIENT, DRONE_1);
         topology.insert_edge(DRONE_1, DRONE_2);
         topology.insert_edge(DRONE_2, DRONE_3);

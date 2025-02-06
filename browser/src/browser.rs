@@ -110,7 +110,7 @@ impl Browser {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
 
-        self.message_sender.send(GuiClientMessage::Message {
+        let _ = self.message_sender.send(GuiClientMessage::Message {
             dst: server,
             data: bytes,
         });
@@ -131,7 +131,7 @@ impl Browser {
         match response {
             ContentResponse::List(names) => ListPage::new(server, names),
             ContentResponse::Content(name, content_type, bytes) => match content_type {
-                ContentType::Text => self.handle_text_response(server, name, bytes),
+                ContentType::Text => self.handle_text_response(server, bytes),
                 ContentType::Image => self.handle_image_response(name, bytes),
                 ContentType::Audio => self.handle_audio_response(name, bytes),
             },
@@ -146,12 +146,7 @@ impl Browser {
 
     /// Handles a text response, returns a `TextPage` if the content is
     /// parsable, otherwise it returns an `ErrorPage`
-    fn handle_text_response(
-        &self,
-        server: NodeId,
-        name: ContentName,
-        bytes: Vec<u8>,
-    ) -> Box<dyn BrowserPage> {
+    fn handle_text_response(&self, server: NodeId, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(text) = String::from_utf8(bytes.to_vec()) {
             let re = Regex::new(r"\[(\d+/\S+)\]|\[(\S+)\]|# (.*)\n").unwrap();
             let mut tokens = Vec::new();
@@ -163,10 +158,10 @@ impl Browser {
                     start = link.end() + 1;
                 }
 
-                if let Some(title) = caps.get(2) {
-                    tokens.push(Token::Text(text[start..title.start() - 1].to_string()));
-                    tokens.push(Token::Link(server.to_string() + "/" + title.as_str()));
-                    start = title.end() + 1;
+                if let Some(content) = caps.get(2) {
+                    tokens.push(Token::Text(text[start..content.start() - 1].to_string()));
+                    tokens.push(Token::SelfLink(content.as_str().to_string()));
+                    start = content.end() + 1;
                 }
 
                 if let Some(title) = caps.get(3) {
@@ -176,7 +171,7 @@ impl Browser {
                 }
             }
             tokens.push(Token::Text(text[start..].to_string()));
-            TextPage::new(name, tokens)
+            TextPage::new(server, tokens)
         } else {
             ErrorPage::new("Malformed text content".to_string())
         }
@@ -184,19 +179,19 @@ impl Browser {
 
     /// Handles an image response, returns an `ImagePage` if the content is
     /// parsable, otherwise it returns an `ErrorPage`
-    fn handle_image_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
+    fn handle_image_response(&self, _name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(image) = image::load_from_memory(&bytes) {
             let size = [image.width() as usize, image.height() as usize];
             let pixels = image.to_rgba8().into_raw();
             let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-            ImagePage::new(name, color_image)
+            ImagePage::new(color_image)
         } else {
             ErrorPage::new("Malformed image content".to_string())
         }
     }
 
     /// Handles an audio response, unimplemented, returns an `ErrorPage`
-    fn handle_audio_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
+    fn handle_audio_response(&self, _name: ContentName, _bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
 }
@@ -267,7 +262,7 @@ impl ClientGui for Browser {
                     self.undo_stack.push(query);
                 }
                 BrowserEvent::CancelRequest => {
-                    self.message_sender.send(GuiClientMessage::CancelRequest);
+                    let _ = self.message_sender.send(GuiClientMessage::CancelRequest);
                 }
                 BrowserEvent::SetPage(page) => {
                     self.page = page;
@@ -293,7 +288,7 @@ impl WelcomePage {
 }
 
 impl BrowserPage for WelcomePage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, _events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Welcome");
         ui.label("Start browsing by typing a URL in the following format <NodeId>/<ContentName>");
     }
@@ -310,7 +305,7 @@ impl LoadingPage {
 }
 
 impl BrowserPage for LoadingPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, _events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.spinner();
     }
 }
@@ -328,7 +323,7 @@ impl ErrorPage {
 }
 
 impl BrowserPage for ErrorPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, _events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Error");
         ui.label(&self.message);
     }
@@ -348,7 +343,7 @@ impl ListPage {
 }
 
 impl BrowserPage for ListPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         for name in self.names.iter() {
             if ui.link(name).clicked() {
                 let query = query(self.server, name);
@@ -363,13 +358,13 @@ impl BrowserPage for ListPage {
 /// is received
 #[derive(Clone)]
 struct TextPage {
-    name: ContentName,
+    server: NodeId,
     tokens: Vec<Token>,
 }
 
 impl TextPage {
-    fn new(name: ContentName, tokens: Vec<Token>) -> Box<dyn BrowserPage> {
-        Box::new(TextPage { name, tokens })
+    fn new(server: NodeId, tokens: Vec<Token>) -> Box<dyn BrowserPage> {
+        Box::new(TextPage { server, tokens })
     }
 }
 
@@ -379,11 +374,12 @@ impl TextPage {
 enum Token {
     Text(String),
     Link(String),
+    SelfLink(String),
     Title(String),
 }
 
 impl BrowserPage for TextPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.set_width(ui.available_width());
@@ -397,6 +393,13 @@ impl BrowserPage for TextPage {
                             if ui.link(link).clicked() {
                                 events.push_back(BrowserEvent::Visit(link.clone()));
                                 events.push_back(BrowserEvent::UndoStack(link.clone()));
+                            }
+                        }
+                        Token::SelfLink(content) => {
+                            if ui.link(content).clicked() {
+                                let link = self.server.to_string() + "/" + content;
+                                events.push_back(BrowserEvent::Visit(link.clone()));
+                                events.push_back(BrowserEvent::UndoStack(link));
                             }
                         }
                         Token::Title(title) => {
@@ -413,15 +416,13 @@ impl BrowserPage for TextPage {
 /// is received
 #[derive(Clone)]
 struct ImagePage {
-    name: ContentName,
     image: egui::ColorImage,
     texture: Option<egui::TextureHandle>,
 }
 
 impl ImagePage {
-    fn new(name: ContentName, image: egui::ColorImage) -> Box<dyn BrowserPage> {
+    fn new(image: egui::ColorImage) -> Box<dyn BrowserPage> {
         Box::new(ImagePage {
-            name,
             image,
             texture: None,
         })
@@ -429,7 +430,7 @@ impl ImagePage {
 }
 
 impl BrowserPage for ImagePage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, _events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
         if self.texture.is_none() {
             self.texture = Some(ctx.load_texture(
                 "Image",
@@ -445,11 +446,13 @@ impl BrowserPage for ImagePage {
 }
 
 /// Unimplemented, this page is never displayed
+#[allow(dead_code)]
 #[derive(Clone)]
 struct AudioPage {
     server: NodeId,
 }
 
+#[allow(dead_code)]
 impl AudioPage {
     fn new(server: NodeId) -> Box<dyn BrowserPage> {
         Box::new(AudioPage { server })
@@ -457,7 +460,7 @@ impl AudioPage {
 }
 
 impl BrowserPage for AudioPage {
-    fn ui(&mut self, events: &mut BrowserEvents, ctx: &egui::Context, ui: &mut egui::Ui) {
+    fn ui(&mut self, _events: &mut BrowserEvents, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.heading("Audio page not yet implemented");
     }
 }

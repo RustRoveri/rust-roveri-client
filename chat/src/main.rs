@@ -14,7 +14,6 @@ use rust_roveri_api::ServerEvent;
 use rust_roveri_api::ServerType;
 use server::Server;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::thread;
 use wg_2024::controller::{DroneCommand, DroneEvent};
 use wg_2024::drone::Drone;
@@ -49,7 +48,7 @@ impl MyApp {
 }
 
 impl eframe::App for MyApp {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         for (id, window) in self.windows.iter_mut().enumerate() {
             egui::Window::new(format!("Chat {}", id))
                 .resizable(true)
@@ -74,13 +73,13 @@ fn main() {
     const CLIENT_1_ID: NodeId = 71;
     let (packet_recv_tx_client_1, packet_recv_rx_client_1) = unbounded::<Packet>();
     let (command_recv_tx_client_1, command_recv_rx_client_1) = unbounded::<ClientCommand>();
-    let (event_recv_tx_client_1, event_recv_rx_client_1) = unbounded::<ClientEvent>();
+    let (event_recv_tx_client_1, _event_recv_rx_client_1) = unbounded::<ClientEvent>();
 
     // Create client 2 channels
     const CLIENT_2_ID: NodeId = 72;
     let (packet_recv_tx_client_2, packet_recv_rx_client_2) = unbounded::<Packet>();
     let (command_recv_tx_client_2, command_recv_rx_client_2) = unbounded::<ClientCommand>();
-    let (event_recv_tx_client_2, event_recv_rx_client_2) = unbounded::<ClientEvent>();
+    let (event_recv_tx_client_2, _event_recv_rx_client_2) = unbounded::<ClientEvent>();
 
     // Create drone 1 channels
     const DRONE_1_ID: NodeId = 73;
@@ -91,8 +90,9 @@ fn main() {
     // Create server channels
     const SERVER_ID: NodeId = 74;
     let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
-    let (s00, r01) = unbounded::<ServerCommand>();
-    let (s10, r11) = unbounded::<ServerEvent>();
+    let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
+    let (event_send_tx_server, _event_send_rx_server) = unbounded::<ServerEvent>();
+
 
     // Create client 1
     let mut client_1 = Client::new(
@@ -103,7 +103,7 @@ fn main() {
         message_sender_rx_1,
         message_receiver_tx_1,
     );
-    let client_1_handle = thread::spawn(move || {
+    let _client_1_handle = thread::spawn(move || {
         client_1.run();
     });
     command_recv_tx_client_1
@@ -122,7 +122,7 @@ fn main() {
         message_sender_rx_2,
         message_receiver_tx_2,
     );
-    let client_2_handle = thread::spawn(move || {
+    let _client_2_handle = thread::spawn(move || {
         client_2.run();
     });
     command_recv_tx_client_2
@@ -142,7 +142,7 @@ fn main() {
         packet_send_1,
         0.9,
     );
-    let handle_1 = thread::spawn(move || drone_1.run());
+    let _handle_1 = thread::spawn(move || drone_1.run());
     controller_recv_tx_1
         .send(DroneCommand::AddSender(
             CLIENT_1_ID,
@@ -163,27 +163,27 @@ fn main() {
         .expect("Cant add client to drone 1 neighbors");
 
     // Create server
-    let mut server = Server::new(
+        let mut server = Server::new(
         SERVER_ID,
-        r01,
+        command_recv_rx_server,
         packet_recv_rx_server,
-        s10,
+        event_send_tx_server,
         ServerType::Chat,
-        //ServerType::ContentText,
-        //ServerType::ContentMedia,
     );
-    let server_handle = thread::spawn(move || {
+    let _server_handle = thread::spawn(move || {
         server.run();
     });
-    s00.send(ServerCommand::AddDrone(
-        DRONE_1_ID,
-        packet_recv_tx_1.clone(),
-    ));
-    s00.send(ServerCommand::SetMediaPath(PathBuf::from("/tmp/")));
+    command_recv_tx_server
+        .send(ServerCommand::AddDrone(
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
+        ))
+        .expect("Cannot add drone 1 to server neighbors");
+
 
     let mut my_app = MyApp::default();
     my_app.add_client(message_sender_tx_1, message_receiver_rx_1);
     my_app.add_client(message_sender_tx_2, message_receiver_rx_2);
     let options = eframe::NativeOptions::default();
-    eframe::run_native("Chat", options, Box::new(|cc| Ok(Box::new(my_app))));
+    let _ = eframe::run_native("Chat", options, Box::new(|_cc| Ok(Box::new(my_app))));
 }
