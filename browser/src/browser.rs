@@ -131,7 +131,7 @@ impl Browser {
         match response {
             ContentResponse::List(names) => ListPage::new(server, names),
             ContentResponse::Content(name, content_type, bytes) => match content_type {
-                ContentType::Text => self.handle_text_response(name, bytes),
+                ContentType::Text => self.handle_text_response(server, name, bytes),
                 ContentType::Image => self.handle_image_response(name, bytes),
                 ContentType::Audio => self.handle_audio_response(name, bytes),
             },
@@ -146,9 +146,14 @@ impl Browser {
 
     /// Handles a text response, returns a `TextPage` if the content is
     /// parsable, otherwise it returns an `ErrorPage`
-    fn handle_text_response(&self, name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
+    fn handle_text_response(
+        &self,
+        server: NodeId,
+        name: ContentName,
+        bytes: Vec<u8>,
+    ) -> Box<dyn BrowserPage> {
         if let Ok(text) = String::from_utf8(bytes.to_vec()) {
-            let re = Regex::new(r"\[(\d+/\S+)\]|# (.*)\n").unwrap();
+            let re = Regex::new(r"\[(\d+/\S+)\]|\[(\S+)\]|# (.*)\n").unwrap();
             let mut tokens = Vec::new();
             let mut start = 0;
             for caps in re.captures_iter(&text) {
@@ -159,9 +164,15 @@ impl Browser {
                 }
 
                 if let Some(title) = caps.get(2) {
+                    tokens.push(Token::Text(text[start..title.start() - 1].to_string()));
+                    tokens.push(Token::Link(server.to_string() + "/" + title.as_str()));
+                    start = title.end() + 1;
+                }
+
+                if let Some(title) = caps.get(3) {
                     tokens.push(Token::Text(text[start..title.start() - 2].to_string()));
                     tokens.push(Token::Title(title.as_str().to_string()));
-                    start = title.end() + 1;
+                    start = title.end();
                 }
             }
             tokens.push(Token::Text(text[start..].to_string()));

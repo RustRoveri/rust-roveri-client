@@ -61,11 +61,17 @@ fn main() {
     let (controller_recv_tx_1, controller_recv_rx_1) = unbounded::<DroneCommand>();
     let (packet_recv_tx_1, packet_recv_rx_1) = unbounded::<Packet>();
 
-    // Create server channels
-    const SERVER_ID: NodeId = 72;
-    let (packet_recv_tx_server, packet_recv_rx_server) = unbounded::<Packet>();
-    let (s00, r01) = unbounded::<ServerCommand>();
-    let (s10, r11) = unbounded::<ServerEvent>();
+    // Create server 1 channels
+    const SERVER_1_ID: NodeId = 72;
+    let (packet_recv_tx_server_1, packet_recv_rx_server_1) = unbounded::<Packet>();
+    let (command_recv_tx_server_1, command_recv_rx_server_1) = unbounded::<ServerCommand>();
+    let (event_send_tx_server_1, event_send_rx_server_1) = unbounded::<ServerEvent>();
+
+    // Create server 2 channels
+    const SERVER_2_ID: NodeId = 73;
+    let (packet_recv_tx_server_2, packet_recv_rx_server_2) = unbounded::<Packet>();
+    let (command_recv_tx_server_2, command_recv_rx_server_2) = unbounded::<ServerCommand>();
+    let (event_send_tx_server_2, event_send_rx_server_2) = unbounded::<ServerEvent>();
 
     // Create client
     let mut client = Client::new(
@@ -94,7 +100,7 @@ fn main() {
         controller_recv_rx_1,
         packet_recv_rx_1.clone(),
         packet_send_1,
-        0.99999,
+        0.5,
     );
     let handle_1 = thread::spawn(move || drone_1.run());
     controller_recv_tx_1
@@ -105,29 +111,58 @@ fn main() {
         .expect("Cant add client to drone 1 neighbors");
     controller_recv_tx_1
         .send(DroneCommand::AddSender(
-            SERVER_ID,
-            packet_recv_tx_server.clone(),
+            SERVER_1_ID,
+            packet_recv_tx_server_1.clone(),
         ))
-        .expect("Cant add client to drone 1 neighbors");
+        .expect("Cant add server 1 to drone 1 neighbors");
+    controller_recv_tx_1
+        .send(DroneCommand::AddSender(
+            SERVER_2_ID,
+            packet_recv_tx_server_2.clone(),
+        ))
+        .expect("Cant add server 2 to drone 1 neighbors");
 
-    // Create server
-    let mut server = Server::new(
-        SERVER_ID,
-        r01,
-        packet_recv_rx_server,
-        s10,
+    // Create server 1
+    let mut server_1 = Server::new(
+        SERVER_1_ID,
+        command_recv_rx_server_1,
+        packet_recv_rx_server_1,
+        event_send_tx_server_1,
         ServerType::ContentText,
-        //ServerType::ContentMedia,
-        //ServerType::Chat,
     );
-    let server_handle = thread::spawn(move || {
-        server.run();
+    let server_1_handle = thread::spawn(move || {
+        server_1.run();
     });
-    s00.send(ServerCommand::AddDrone(
-        DRONE_1_ID,
-        packet_recv_tx_1.clone(),
-    ));
-    s00.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+    command_recv_tx_server_1
+        .send(ServerCommand::AddDrone(
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
+        ))
+        .expect("Cannot add drone 1 to server 1 neighbors");
+    command_recv_tx_server_1.send(ServerCommand::SetMediaPath(PathBuf::from(
+        "../media/2001_a_space_odissey_text_build",
+    )));
+
+    // Create server 2
+    let mut server_2 = Server::new(
+        SERVER_2_ID,
+        command_recv_rx_server_2,
+        packet_recv_rx_server_2,
+        event_send_tx_server_2,
+        ServerType::ContentMedia,
+    );
+    let server_2_handle = thread::spawn(move || {
+        server_2.run();
+    });
+    command_recv_tx_server_2
+        .send(ServerCommand::AddDrone(
+            DRONE_1_ID,
+            packet_recv_tx_1.clone(),
+        ))
+        .expect("Cannot add drone 1 to server 2 neighbors");
+    command_recv_tx_server_2.send(ServerCommand::SetMediaPath(PathBuf::from(
+        "../media/2001_a_space_odissey_media",
+    )));
 
     let options = eframe::NativeOptions::default();
     eframe::run_native("Browser", options, Box::new(|cc| Ok(Box::new(my_app))));
