@@ -469,7 +469,6 @@ struct MessagesPage {
     server: NodeId,
     src: UserName,
     dst: UserName,
-    scrolled: bool,
     messages: Vec<Message>,
     message: String,
 }
@@ -480,7 +479,6 @@ impl MessagesPage {
             server,
             src,
             dst,
-            scrolled: true,
             messages: Vec::new(),
             message: String::new(),
         })
@@ -494,7 +492,7 @@ impl ChatPage for MessagesPage {
             &self.dst, &self.server
         ));
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
             ui.set_width(ui.available_width());
 
             for message in self.messages.iter() {
@@ -503,11 +501,6 @@ impl ChatPage for MessagesPage {
                 } else {
                     ui.label(&message.content);
                 }
-            }
-
-            if !self.scrolled {
-                ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
-                self.scrolled = true;
             }
         });
 
@@ -545,7 +538,6 @@ impl ChatPage for MessagesPage {
                     content: self.message.clone(),
                 });
                 self.message.clear();
-                self.scrolled = false;
             }
         });
     }
@@ -565,7 +557,6 @@ impl ChatPage for MessagesPage {
     fn receive_message(&mut self, sender: UserName, content: String) {
         if sender == self.dst {
             self.messages.push(Message { me: false, content });
-            self.scrolled = false;
         } else {
             log::info!("Received message from sender '{}', ignoring", sender);
         }
