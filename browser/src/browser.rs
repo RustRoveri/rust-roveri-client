@@ -110,10 +110,14 @@ impl Browser {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
         };
 
-        let _ = self.message_sender.send(GuiClientMessage::Message {
+        let message = GuiClientMessage::Message {
             dst: server,
             data: bytes,
-        });
+        };
+
+        if self.message_sender.send(message).is_err() {
+            return ErrorPage::new("Could not send message to client".to_string());
+        }
 
         LoadingPage::new()
     }
@@ -262,7 +266,14 @@ impl ClientGui for Browser {
                     self.undo_stack.push(query);
                 }
                 BrowserEvent::CancelRequest => {
-                    let _ = self.message_sender.send(GuiClientMessage::CancelRequest);
+                    if self
+                        .message_sender
+                        .send(GuiClientMessage::CancelRequest)
+                        .is_err()
+                    {
+                        let page = ErrorPage::new("Could not send message to client".to_string());
+                        self.events.push_back(BrowserEvent::SetPage(page))
+                    }
                 }
                 BrowserEvent::SetPage(page) => {
                     self.page = page;

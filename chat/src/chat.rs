@@ -60,10 +60,15 @@ impl Chat {
     fn send_request(&mut self, server: NodeId, request: ChatRequest) {
         println!("Sending request {:?} to {}", request, server);
         if let Ok(bytes) = to_allocvec(&Request::Chat(request)) {
-            let _ = self.message_sender.send(GuiClientMessage::Message {
+            let message = GuiClientMessage::Message {
                 dst: server,
                 data: bytes,
-            });
+            };
+            if self.message_sender.send(message).is_err() {
+                self.events.push_back(ChatEvent::Error(
+                    "Could not send message to client".to_string(),
+                ));
+            }
         } else {
             self.events
                 .push_back(ChatEvent::Error("Could not serialize request".to_string()));
