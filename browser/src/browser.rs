@@ -1,4 +1,3 @@
-use crate::browser::egui::Key;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 use postcard::{from_bytes, to_allocvec};
@@ -230,7 +229,7 @@ impl ClientGui for Browser {
             ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
 
             // Search button
-            if ctx.input(|i| i.key_pressed(Key::Enter)) || ui.button("Search").clicked() {
+            if ui.button("Search").clicked() {
                 self.events
                     .push_back(BrowserEvent::Visit(self.query.clone()));
                 self.events
