@@ -96,7 +96,7 @@ impl Topology {
                     *count += 1;
                 }
                 Some(_) => {}
-                None => panic!("The node id is outside of the u8 bounds"),
+                None => panic!("Unexpected: the index is outside of the NodeId bounds"),
             }
         }
     }
@@ -110,7 +110,7 @@ impl Topology {
                     *count -= 1;
                 }
                 Some(_) => {}
-                None => panic!("The node id is outside of the u8 bounds"),
+                None => panic!("Unexpected: the index is outside of the NodeId bounds"),
             });
     }
 

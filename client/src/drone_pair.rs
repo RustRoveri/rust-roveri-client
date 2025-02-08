@@ -29,7 +29,7 @@ impl DronePair {
                 self.drones[0] = Some((id, sender));
                 Ok(())
             }
-            [None, Some(_)] => panic!("DronePair is in an unexpected state"),
+            [None, Some(_)] => panic!("Unexpected: DronePair is in an unconsistent state"),
         }
     }
 

@@ -152,7 +152,9 @@ impl Client {
 
     fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
         if let Err(error) = self.drones.insert_drone(id, sender) {
-            let _ = self.event_sender.send(ClientEvent::Error(error));
+            if self.event_sender.send(ClientEvent::Error(error)).is_err() {
+                log::error!("Could not send Error event to controller",);
+            }
         } else {
             self.topology
                 .insert_edge((self.id, NodeType::Client), (id, NodeType::Drone));
@@ -161,7 +163,9 @@ impl Client {
 
     fn remove_drone(&mut self, id: NodeId) {
         if let Err(error) = self.drones.remove_drone(id) {
-            let _ = self.event_sender.send(ClientEvent::Error(error));
+            if self.event_sender.send(ClientEvent::Error(error)).is_err() {
+                log::error!("Could not send Error event to controller",);
+            }
         } else {
             self.topology.remove_edge(self.id, id);
         }
@@ -187,6 +191,7 @@ impl Client {
         header: SourceRoutingHeader,
         session_id: SessionId,
     ) {
+        #[cfg(debug_assertions)]
         println!(
             "[CLIENT {}] Received fragment {}",
             self.id,
@@ -197,7 +202,9 @@ impl Client {
         let is_complete = match self.assemblers.entry(session_id) {
             Entry::Occupied(occupied) => {
                 let assembler = occupied.into_mut();
-                let _ = assembler.insert_fragment(fragment);
+                if let Err(error) = assembler.insert_fragment(fragment) {
+                    log::error!("{}", error);
+                }
                 assembler.is_complete()
             }
             Entry::Vacant(vacant) => {
@@ -205,7 +212,7 @@ impl Client {
                 if let Some(assembler) = Assembler::new(fragment) {
                     vacant.insert(assembler);
                 } else {
-                    panic!("Malformed fragment (ignored)");
+                    log::error!("Malformed fragment (ignored)");
                 }
                 result
             }
@@ -221,12 +228,15 @@ impl Client {
                 ),
             };
             if let Some(&sender) = header.hops.first() {
-                let _ = self.message_sender.send(ClientGuiMessage::Message {
+                let message = ClientGuiMessage::Message {
                     src: sender,
                     data: message,
-                });
+                };
+                if self.message_sender.send(message).is_err() {
+                    log::error!("Could not send message to Gui");
+                }
             } else {
-                panic!("Hops vector of the received fragment is empty");
+                log::error!("Hops vector of the received fragment is empty");
             }
         }
 
@@ -271,7 +281,7 @@ impl Client {
                 if let Some(&first) = header.hops.first() {
                     self.topology.increase_dropcount(first);
                 } else {
-                    panic!("Client received Dropped with an empty header");
+                    log::error!("Client received Dropped with an empty header");
                 }
             }
 
@@ -345,9 +355,13 @@ impl Client {
             });
             self.begin_flood_request();
         } else {
-            let _ = self
+            if self
                 .message_sender
-                .send(ClientGuiMessage::DestinationNotFound);
+                .send(ClientGuiMessage::DestinationNotFound)
+                .is_err()
+            {
+                log::error!("Could not send message to Gui");
+            }
         }
     }
 
@@ -410,12 +424,12 @@ impl Client {
         match flood_res_packet.routing_header.hops.get(1) {
             Some(next_id) => match self.drones.get_drone(*next_id) {
                 Some(next) => self.send_packet_to_sender(flood_res_packet, next),
-                None => panic!(
+                None => log::error!(
                     "Could not send FloodResponse, drone {} is not a neighbor",
                     next_id
                 ),
             },
-            None => panic!("Could not build FloodResponse, FloodRequest is empty"),
+            None => log::error!("Could not build FloodResponse, FloodRequest is empty"),
         }
     }
 
@@ -423,7 +437,7 @@ impl Client {
         if let Some(sender) = self.drones.get_drone(id) {
             self.send_packet_to_sender(packet, sender);
         } else {
-            panic!("Could not find neighbor with id {}", id);
+            log::error!("Could not find neighbor with id {}", id);
         }
     }
 
@@ -431,21 +445,25 @@ impl Client {
         if sender.send(packet.clone()).is_ok() {
             self.send_client_event(ClientEvent::PacketSent(packet));
         } else {
-            panic!("Failed to send packet");
+            log::error!("Failed to send packet");
         }
     }
 
     fn send_client_event(&self, event: ClientEvent) {
         if self.event_sender.send(event).is_err() {
-            panic!("The controller is disconnected");
+            log::error!("The controller is disconnected");
         }
     }
 
     fn send_message(&mut self, dst: NodeId, data: Vec<u8>) {
         if dst == self.id {
-            let _ = self
+            if self
                 .message_sender
-                .send(ClientGuiMessage::DestinationIsClient);
+                .send(ClientGuiMessage::DestinationIsClient)
+                .is_err()
+            {
+                log::error!("Could not send message to Gui");
+            }
         }
 
         let total_n_fragments = data.len().div_ceil(FRAGMENT_DSIZE) as u64;
@@ -469,7 +487,7 @@ impl Client {
             .for_each(|attempt| {
                 self.fragments_pend.push_back(attempt);
             });
-        let _ = self.session_id.wrapping_add(1);
+        self.session_id = self.session_id.wrapping_add(1);
     }
 }
 
@@ -658,9 +676,15 @@ mod tests {
 
         // Crash the drones
         thread::sleep(Duration::from_millis(100));
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        controller_recv_tx_2
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 2");
+        controller_recv_tx_3
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 3");
 
         assert!(handle_1.join().is_ok(), "Drone 1 panicked");
         assert!(handle_2.join().is_ok(), "Drone 2 panicked");
@@ -868,9 +892,15 @@ mod tests {
 
         // Crash the drones
         thread::sleep(Duration::from_millis(100));
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        controller_recv_tx_2
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 2");
+        controller_recv_tx_3
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 3");
 
         assert!(handle_1.join().is_ok(), "Drone 1 panicked");
         assert!(handle_2.join().is_ok(), "Drone 2 panicked");
@@ -1045,14 +1075,18 @@ mod tests {
                 packet_recv_tx_3.clone(),
             ))
             .expect("Cannot add drone 3 to server neighbors");
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive list response
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -1063,16 +1097,28 @@ mod tests {
         };
         assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
-            Ok(Response::Content(ContentResponse::List(_))) => {}
+            Ok(Response::Content(ContentResponse::List(list))) => {
+                assert!(!list.is_empty());
+            }
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        controller_recv_tx_2
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 2");
+        controller_recv_tx_3
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 3");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());
@@ -1280,14 +1326,18 @@ mod tests {
                 packet_recv_tx_4.clone(),
             ))
             .expect("Cannot add drone 4 to server neighbors");
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive list response
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -1298,17 +1348,31 @@ mod tests {
         };
         assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
-            Ok(Response::Content(ContentResponse::List(_))) => {}
+            Ok(Response::Content(ContentResponse::List(list))) => {
+                assert!(!list.is_empty());
+            }
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_4.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        controller_recv_tx_2
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 2");
+        controller_recv_tx_3
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 3");
+        controller_recv_tx_4
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 4");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());
@@ -1548,14 +1612,18 @@ mod tests {
                 packet_recv_tx_5.clone(),
             ))
             .expect("Cannot add drone 5 to server neighbors");
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive list response
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -1566,18 +1634,34 @@ mod tests {
         };
         assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
-            Ok(Response::Content(ContentResponse::List(_))) => {}
+            Ok(Response::Content(ContentResponse::List(list))) => {
+                assert!(!list.is_empty());
+            }
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_3.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_4.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_5.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        controller_recv_tx_2
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 2");
+        controller_recv_tx_3
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 3");
+        controller_recv_tx_4
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 4");
+        controller_recv_tx_5
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 5");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());
@@ -1674,18 +1758,24 @@ mod tests {
         let server_handle = thread::spawn(move || {
             server.run();
         });
-        let _ = command_recv_tx_server.send(ServerCommand::AddDrone(
-            DRONE_1_ID,
-            packet_recv_tx_1.clone(),
-        ));
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to server");
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive list response
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -1696,14 +1786,22 @@ mod tests {
         };
         assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
-            Ok(Response::Content(ContentResponse::List(_))) => {}
+            Ok(Response::Content(ContentResponse::List(list))) => {
+                assert!(!list.is_empty());
+            }
             _ => panic!("Response is not a ContentResponse of List"),
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());
@@ -1796,18 +1894,24 @@ mod tests {
         let server_handle = thread::spawn(move || {
             server.run();
         });
-        let _ = command_recv_tx_server.send(ServerCommand::AddDrone(
-            DRONE_1_ID,
-            packet_recv_tx_1.clone(),
-        ));
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to server");
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send content request
         let request = Request::Content(ContentRequest::Content("Cargo.toml".to_string()));
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive content response
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -1819,16 +1923,21 @@ mod tests {
         assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::Content(_, _, bytes))) => {
-                let _= String::from_utf8(bytes.to_vec())
-                    .expect("Could not convert bytes to text content");
+                String::from_utf8(bytes.to_vec()).expect("Could not convert bytes to text content");
             }
             _ => panic!("ContentResponse is not a List"),
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());
@@ -1965,18 +2074,24 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         let server_handle = thread::spawn(move || {
             server.run();
         });
-        let _ = command_recv_tx_server.send(ServerCommand::AddDrone(
-            DRONE_1_ID,
-            packet_recv_tx_1.clone(),
-        ));
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to server");
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // User 1 registers
         let request = Request::Chat(ChatRequest::Register(username_1.clone(), password_1));
-        let _ = message_sender_tx_1.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx_1
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // User 1 receives client list
         let ClientGuiMessage::Message { src, data } = message_receiver_rx_1
@@ -1996,10 +2111,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 2 registers
         let request = Request::Chat(ChatRequest::Register(username_2.clone(), password_2));
-        let _ = message_sender_tx_2.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx_2
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // User 2 receives client list
         let ClientGuiMessage::Message { src, data } = message_receiver_rx_2
@@ -2035,10 +2152,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             username_2.clone(),
             message_1.clone(),
         ));
-        let _ = message_sender_tx_1.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx_1
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // User 2 receives message
         let ClientGuiMessage::Message { src, data } = message_receiver_rx_2
@@ -2062,10 +2181,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
             username_1.clone(),
             message_2.clone(),
         ));
-        let _ = message_sender_tx_2.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx_2
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // User 1 receives message
         let ClientGuiMessage::Message { src, data } = message_receiver_rx_1
@@ -2085,10 +2206,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 1 logs out
         let request = Request::Chat(ChatRequest::Logout(username_1.clone()));
-        let _ = message_sender_tx_1.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx_1
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // User 1 receives ChatResponse
         let ClientGuiMessage::Message { src, data } = message_receiver_rx_1
@@ -2107,10 +2230,12 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
 
         // User 2 logs out
         let request = Request::Chat(ChatRequest::Logout(username_2.clone()));
-        let _ = message_sender_tx_2.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx_2
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // User 2 receives ChatResponse
         let ClientGuiMessage::Message { src, data } = message_receiver_rx_2
@@ -2128,10 +2253,18 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client_1.send(ClientCommand::Crash);
-        let _ = command_recv_tx_client_2.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client_1
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client 1");
+        command_recv_tx_client_2
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client 2");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_1_handle.join().is_ok());
         assert!(client_2_handle.join().is_ok());
@@ -2225,20 +2358,26 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         let server_handle = thread::spawn(move || {
             server.run();
         });
-        let _ = command_recv_tx_server.send(ServerCommand::AddDrone(
-            DRONE_1_ID,
-            packet_recv_tx_1.clone(),
-        ));
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_1_ID,
+                packet_recv_tx_1.clone(),
+            ))
+            .expect("Cannot add drone 1 to server");
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send register request
         let username = "a".repeat(200);
         let password = "b".repeat(200);
         let request = Request::Chat(ChatRequest::Register(username.clone(), password));
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive client list
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -2257,9 +2396,15 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());
@@ -2383,18 +2528,24 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         let server_handle = thread::spawn(move || {
             server.run();
         });
-        let _ = command_recv_tx_server.send(ServerCommand::AddDrone(
-            DRONE_2_ID,
-            packet_recv_tx_2.clone(),
-        ));
-        let _ = command_recv_tx_server.send(ServerCommand::SetMediaPath(PathBuf::from(".")));
+        command_recv_tx_server
+            .send(ServerCommand::AddDrone(
+                DRONE_2_ID,
+                packet_recv_tx_2.clone(),
+            ))
+            .expect("Cannot add drone 2 to server");
+        command_recv_tx_server
+            .send(ServerCommand::SetMediaPath(PathBuf::from(".")))
+            .expect("Could not set media path");
 
         // Send list request
         let request = Request::Content(ContentRequest::List);
-        let _ = message_sender_tx.send(GuiClientMessage::Message {
-            dst: SERVER_ID,
-            data: to_allocvec(&request).expect("Could not convert Request to bytes"),
-        });
+        message_sender_tx
+            .send(GuiClientMessage::Message {
+                dst: SERVER_ID,
+                data: to_allocvec(&request).expect("Could not convert Request to bytes"),
+            })
+            .expect("Could not send message to client");
 
         // Receive client list
         let ClientGuiMessage::Message { src, data } = message_receiver_rx
@@ -2406,16 +2557,24 @@ Nunc porta facilisis erat, ac pellentesque mi pharetra cursus. Quisque malesuada
         assert_eq!(src, SERVER_ID);
         match from_bytes::<Response>(&data) {
             Ok(Response::Content(ContentResponse::List(list))) => {
-                assert!(list.len() > 0);
+                assert!(!list.is_empty());
             }
             _ => panic!("Response is not a ContentResponse of ClientList"),
         }
 
         // Crash nodes
-        let _ = command_recv_tx_client.send(ClientCommand::Crash);
-        let _ = controller_recv_tx_1.send(DroneCommand::Crash);
-        let _ = controller_recv_tx_2.send(DroneCommand::Crash);
-        let _ = command_recv_tx_server.send(ServerCommand::Crash);
+        command_recv_tx_client
+            .send(ClientCommand::Crash)
+            .expect("Could not send Crash command to client");
+        controller_recv_tx_1
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 1");
+        controller_recv_tx_2
+            .send(DroneCommand::Crash)
+            .expect("Could not send Crash command to drone 2");
+        command_recv_tx_server
+            .send(ServerCommand::Crash)
+            .expect("Could not send Crash command to server");
 
         assert!(client_handle.join().is_ok());
         assert!(handle_1.join().is_ok());

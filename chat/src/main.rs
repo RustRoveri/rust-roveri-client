@@ -93,7 +93,6 @@ fn main() {
     let (command_recv_tx_server, command_recv_rx_server) = unbounded::<ServerCommand>();
     let (event_send_tx_server, _event_send_rx_server) = unbounded::<ServerEvent>();
 
-
     // Create client 1
     let mut client_1 = Client::new(
         CLIENT_1_ID,
@@ -163,7 +162,7 @@ fn main() {
         .expect("Cant add client to drone 1 neighbors");
 
     // Create server
-        let mut server = Server::new(
+    let mut server = Server::new(
         SERVER_ID,
         command_recv_rx_server,
         packet_recv_rx_server,
@@ -179,7 +178,6 @@ fn main() {
             packet_recv_tx_1.clone(),
         ))
         .expect("Cannot add drone 1 to server neighbors");
-
 
     let mut my_app = MyApp::default();
     my_app.add_client(message_sender_tx_1, message_receiver_rx_1);
