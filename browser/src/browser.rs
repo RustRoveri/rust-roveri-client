@@ -15,56 +15,41 @@ use wg_2024::network::NodeId;
 
 use crate::undo_stack::UndoStack;
 
-/// An event that represents an action that is to be performed by the browser
-/// ui
+/// An event that represents an action that is performed by the browser ui
 enum BrowserEvent {
-    /// Perform a request based on the address specified in the contained query
     Visit(Query),
-
-    /// Push a query into the undo stack (performed when visiting a new page)
-    UndoStack(Query),
-
-    /// Cancel request from client
-    CancelRequest,
-
-    /// Display a page in the ui
     SetPage(Box<dyn BrowserPage>),
+    UndoStack(Query),
+    CancelRequest,
 }
 
-/// Event queue consumed inside the event loop
 type BrowserEvents = VecDeque<BrowserEvent>;
-
-/// Type of a browser query
 type Query = String;
 
-/// Creates a query
 fn query(server: NodeId, content: &ContentName) -> Query {
     format!("{}/{}", server, content)
 }
 
 pub struct Browser {
-    /// The channel handle that is used to send data to the low level client
     message_sender: Sender<GuiClientMessage>,
-
-    /// The channel handle that is used to retrieve data from the low level
-    /// client
     message_receiver: Receiver<ClientGuiMessage>,
-
-    /// The current query that is used to specify the target of the request
     query: Query,
-
-    /// The current page and its state
     page: Box<dyn BrowserPage>,
-
-    /// The queue of browser events
     events: BrowserEvents,
-
-    /// The stack of previous and next queries that are issued
     undo_stack: UndoStack,
 }
 
 impl Browser {
-    /// Creates a new Browser
+    /// Creates a new `Browser` instance.
+    ///
+    /// # Arguments
+    ///
+    /// * `message_sender` - A `Sender` for sending messages to the client.
+    /// * `message_receiver` - A `Receiver` for receiving messages from the client.
+    ///
+    /// # Returns
+    ///
+    /// A new `Browser` instance.
     pub fn new(
         message_sender: Sender<GuiClientMessage>,
         message_receiver: Receiver<ClientGuiMessage>,
@@ -79,7 +64,11 @@ impl Browser {
         }
     }
 
-    /// Send a ContentRequest for the address specified by `self.query`
+    /// Sends a `ContentRequest` for the address specified by `self.query`.
+    ///
+    /// # Returns
+    ///
+    /// A `Box<dyn BrowserPage>` representing the new page to be displayed.
     fn visit(&mut self) -> Box<dyn BrowserPage> {
         if self.query.is_empty() {
             WelcomePage::new()
@@ -102,8 +91,16 @@ impl Browser {
         }
     }
 
-    /// Creates a new page generated based on the result of the conversion of
-    /// the request to bytes
+    /// Creates a new page based on the result of the conversion of the request to bytes.
+    ///
+    /// # Arguments
+    ///
+    /// * `server` - The `NodeId` of the server.
+    /// * `request` - The `ContentRequest` to be sent.
+    ///
+    /// # Returns
+    ///
+    /// A `Box<dyn BrowserPage>` representing the new page to be displayed.
     fn send_request(&mut self, server: NodeId, request: ContentRequest) -> Box<dyn BrowserPage> {
         let Ok(bytes) = to_allocvec(&Request::Content(request)) else {
             return ErrorPage::new("Could not serialize the specified content request".to_string());
@@ -122,7 +119,16 @@ impl Browser {
     }
 
     /// Handles a response received by the client, returns a new page generated
-    /// based on response received
+    /// based on the response received.
+    ///
+    /// # Arguments
+    ///
+    /// * `server` - The `NodeId` of the server.
+    /// * `response` - The response data as a `Vec<u8>`.
+    ///
+    /// # Returns
+    ///
+    /// A `Box<dyn BrowserPage>` representing the new page to be displayed.
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) -> Box<dyn BrowserPage> {
         let Ok(Response::Content(response)) = from_bytes::<Response>(&response) else {
             return ErrorPage::new(format!(
@@ -148,7 +154,16 @@ impl Browser {
     }
 
     /// Handles a text response, returns a `TextPage` if the content is
-    /// parsable, otherwise it returns an `ErrorPage`
+    /// parsable, otherwise it returns an `ErrorPage`.
+    ///
+    /// # Arguments
+    ///
+    /// * `server` - The `NodeId` of the server.
+    /// * `bytes` - The response data as a `Vec<u8>`.
+    ///
+    /// # Returns
+    ///
+    /// A `Box<dyn BrowserPage>` representing the new page to be displayed.
     fn handle_text_response(&self, server: NodeId, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(text) = String::from_utf8(bytes.to_vec()) {
             let re = Regex::new(r"\[(\d+/\S+)\]|\[(\S+)\]|# (.*)\n").unwrap();
@@ -181,7 +196,16 @@ impl Browser {
     }
 
     /// Handles an image response, returns an `ImagePage` if the content is
-    /// parsable, otherwise it returns an `ErrorPage`
+    /// parsable, otherwise it returns an `ErrorPage`.
+    ///
+    /// # Arguments
+    ///
+    /// * `_name` - The name of the content.
+    /// * `bytes` - The response data as a `Vec<u8>`.
+    ///
+    /// # Returns
+    ///
+    /// A `Box<dyn BrowserPage>` representing the new page to be displayed.
     fn handle_image_response(&self, _name: ContentName, bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         if let Ok(image) = image::load_from_memory(&bytes) {
             let size = [image.width() as usize, image.height() as usize];
@@ -193,14 +217,22 @@ impl Browser {
         }
     }
 
-    /// Handles an audio response, unimplemented, returns an `ErrorPage`
+    /// Handles an audio response, unimplemented, returns an `ErrorPage`.
+    ///
+    /// # Arguments
+    ///
+    /// * `_name` - The name of the content.
+    /// * `_bytes` - The response data as a `Vec<u8>`.
+    ///
+    /// # Returns
+    ///
+    /// A `Box<dyn BrowserPage>` representing the new page to be displayed.
     fn handle_audio_response(&self, _name: ContentName, _bytes: Vec<u8>) -> Box<dyn BrowserPage> {
         ErrorPage::new("Audio is not yet supported".to_string())
     }
 }
 
 impl ClientGui for Browser {
-    /// Shows the interface for the browser and updates the internal state
     fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         // Draw top bar
         ui.horizontal(|ui| {

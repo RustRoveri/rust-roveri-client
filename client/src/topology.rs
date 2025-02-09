@@ -41,6 +41,15 @@ impl PartialOrd for Node {
 }
 
 impl Topology {
+    /// Creates a new `Topology` instance.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The `NodeId` of the client.
+    ///
+    /// # Returns
+    ///
+    /// A new `Topology` instance.
     pub fn new(id: NodeId) -> Self {
         Self {
             id,
@@ -54,7 +63,16 @@ impl Topology {
         }
     }
 
-    // O(1)
+    /// Inserts an edge between two nodes in the topology.
+    ///
+    /// # Arguments
+    ///
+    /// * `u` - A tuple containing the `NodeId` and `NodeType` of the first node.
+    /// * `v` - A tuple containing the `NodeId` and `NodeType` of the second node.
+    ///
+    /// # Complexity
+    ///
+    /// - `O(1)`
     pub fn insert_edge(&mut self, u: (NodeId, NodeType), v: (NodeId, NodeType)) {
         let (u_id, u_type) = u;
         let (v_id, v_type) = v;
@@ -74,20 +92,41 @@ impl Topology {
         self.graph[v_index].insert(u_id);
     }
 
-    // O(logn)
+    /// Removes an edge between two nodes in the topology.
+    ///
+    /// # Arguments
+    ///
+    /// * `u_id` - The `NodeId` of the first node.
+    /// * `v_id` - The `NodeId` of the second node.
+    ///
+    /// # Complexity
+    ///
+    /// - `O(logn)`
     pub fn remove_edge(&mut self, u_id: NodeId, v_id: NodeId) {
         self.graph[u_id as usize].remove(&v_id);
         self.graph[v_id as usize].remove(&u_id);
     }
 
-    // O(n)
+    /// Clears the topology, removing all edges and resetting drop counts.
+    ///
+    /// # Complexity
+    ///
+    /// - `O(n)`
     pub fn clear(&mut self) {
         self.graph.fill(const { BTreeSet::new() });
         // Types don't need to be cleared
         self.dropcount.fill(0);
     }
 
-    // O(1)
+    /// Increases the drop count for a specified node.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The `NodeId` of the node.
+    ///
+    /// # Complexity
+    ///
+    /// - `O(1)`
     pub fn increase_dropcount(&mut self, id: NodeId) {
         let index = id as usize;
         if matches!(self.types[index], NodeType::Drone) {
@@ -101,7 +140,15 @@ impl Topology {
         }
     }
 
-    // O(n)
+    /// Decreases the drop counts for a list of nodes.
+    ///
+    /// # Arguments
+    ///
+    /// * `hops` - A `Vec` of `NodeId`s representing the nodes.
+    ///
+    /// # Complexity
+    ///
+    /// - `O(n)`
     pub fn decrease_dropcounts(&mut self, hops: Vec<NodeId>) {
         hops.into_iter()
             .filter(|id| matches!(self.types[*id as usize], NodeType::Drone))
@@ -114,22 +161,21 @@ impl Topology {
             });
     }
 
-    /// Find route using Dijkstra algorithm
+    /// Finds a route using the Dijkstra algorithm.
     ///
     /// # Arguments
     ///
-    /// - `src`: The id of the source node of the route (must be a Client)
-    /// - `dst`: The id of the destination node of the route (must be a Server)
+    /// * `src` - The `NodeId` of the source node (must be a Client).
+    /// * `dst` - The `NodeId` of the destination node (must be a Server).
     ///
-    /// # Return value
+    /// # Returns
     ///
-    /// - `Some(Vec<NodeId>)`: if a route from the Client `src` to the Server `dst` exist
-    /// - `None`: if `src` is not a Client or if `dst` is not a Server or if a route from source to destination does not exist
+    /// * `Some(Vec<NodeId>)` - If a route from the Client `src` to the Server `dst` exists.
+    /// * `None` - If `src` is not a Client, `dst` is not a Server, or if a route does not exist.
     ///
     /// # Complexity
     ///
     /// - `O(nlogn)`
-    ///
     pub fn dijkstra(&self, src: NodeId, dst: NodeId) -> Option<Vec<NodeId>> {
         if !matches!(self.types[dst as usize], NodeType::Server) {
             return None;
@@ -172,11 +218,29 @@ impl Topology {
         None
     }
 
+    /// Returns an iterator for breadth-first search (BFS) traversal of the topology.
+    ///
+    /// # Arguments
+    ///
+    /// * `src` - The `NodeId` of the source node.
+    ///
+    /// # Returns
+    ///
+    /// A `TopologyBfs` iterator for BFS traversal.
     #[allow(dead_code)]
     pub fn bfs_iter(&self, src: NodeId) -> TopologyBfs {
         TopologyBfs::new(self, src)
     }
 
+    /// Gets the type of a node as a string.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The `NodeId` of the node.
+    ///
+    /// # Returns
+    ///
+    /// A string representing the type of the node ("Client", "Server", or "Drone").
     pub fn get_node_type(&self, id: NodeId) -> &str {
         match self.types[id as usize] {
             NodeType::Client => "Client",
@@ -194,6 +258,16 @@ pub struct TopologyBfs<'a> {
 
 #[allow(dead_code)]
 impl<'a> TopologyBfs<'a> {
+    /// Creates a new `TopologyBfs` instance for BFS traversal.
+    ///
+    /// # Arguments
+    ///
+    /// * `topology` - A reference to the `Topology` instance.
+    /// * `src` - The `NodeId` of the source node.
+    ///
+    /// # Returns
+    ///
+    /// A new `TopologyBfs` instance.
     fn new(topology: &'a Topology, src: NodeId) -> Self {
         Self {
             topology,
@@ -226,6 +300,15 @@ use std::fmt::Error;
 use std::fmt::Formatter;
 
 impl Display for Topology {
+    /// Formats the topology as a string for display.
+    ///
+    /// # Arguments
+    ///
+    /// * `fmt` - The `Formatter` to write the formatted string to.
+    ///
+    /// # Returns
+    ///
+    /// A `Result` indicating success or an error.
     fn fmt(&self, fmt: &mut Formatter) -> Result<(), Error> {
         let mut result = String::new();
         for (u_id, u_adj) in self.graph.iter().enumerate() {

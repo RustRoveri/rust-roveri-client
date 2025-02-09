@@ -43,6 +43,16 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// Creates a new `Chat` instance.
+    ///
+    /// # Arguments
+    ///
+    /// * `message_sender` - A `Sender` for sending messages to the GUI client.
+    /// * `message_receiver` - A `Receiver` for receiving messages from the GUI client.
+    ///
+    /// # Returns
+    ///
+    /// A new `Chat` instance.
     pub fn new(
         message_sender: Sender<GuiClientMessage>,
         message_receiver: Receiver<ClientGuiMessage>,
@@ -57,6 +67,12 @@ impl Chat {
         }
     }
 
+    /// Sends a chat request to the specified server.
+    ///
+    /// # Arguments
+    ///
+    /// * `server` - The `NodeId` of the server to send the request to.
+    /// * `request` - The `ChatRequest` to be sent.
     fn send_request(&mut self, server: NodeId, request: ChatRequest) {
         println!("Sending request {:?} to {}", request, server);
         if let Ok(bytes) = to_allocvec(&Request::Chat(request)) {
@@ -75,6 +91,12 @@ impl Chat {
         }
     }
 
+    /// Handles a response from the server.
+    ///
+    /// # Arguments
+    ///
+    /// * `server` - The `NodeId` of the server that sent the response.
+    /// * `response` - The response data as a `Vec<u8>`.
     fn handle_response(&mut self, server: NodeId, response: Vec<u8>) {
         let Ok(Response::Chat(response)) = from_bytes::<Response>(&response) else {
             self.events.push_back(ChatEvent::Error(format!(
@@ -170,8 +192,14 @@ impl Chat {
 }
 
 impl ClientGui for Chat {
+    /// Renders the UI for the chat application.
+    ///
+    /// # Arguments
+    ///
+    /// * `ctx` - The `egui::Context` for rendering the UI.
+    /// * `ui` - The `egui::Ui` for rendering the UI elements.
     fn ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        // Use dynamic dispatch do draw page
+        // Use dynamic dispatch to draw page
         self.page.ui(&mut self.events, ctx, ui);
 
         // Draw alert
@@ -193,7 +221,7 @@ impl ClientGui for Chat {
             match message {
                 ClientGuiMessage::Message { src, data } => self.handle_response(src, data),
                 ClientGuiMessage::DestinationNotFound => self.events.push_back(ChatEvent::Error(
-                    "Destination nout found, the request was taking too much time".to_string(),
+                    "Destination not found, the request was taking too much time".to_string(),
                 )),
                 ClientGuiMessage::DestinationIsClient => self
                     .events
@@ -231,6 +259,7 @@ impl ClientGui for Chat {
     }
 }
 
+/// A trait for chat pages that implement different views for the chat application.
 trait ChatPage {
     fn ui(&mut self, events: &mut ChatEvents, ctx: &egui::Context, ui: &mut egui::Ui);
 

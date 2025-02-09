@@ -7,6 +7,11 @@ pub struct UndoStack {
 }
 
 impl UndoStack {
+    /// Creates a new `UndoStack` instance.
+    ///
+    /// # Returns
+    ///
+    /// A new `UndoStack` instance with an initial empty query.
     pub fn new() -> Self {
         Self {
             stack: vec![String::new()],
@@ -14,6 +19,11 @@ impl UndoStack {
         }
     }
 
+    /// Moves to the previous query in the stack.
+    ///
+    /// # Returns
+    ///
+    /// An `Option` containing the previous query if it exists, otherwise `None`.
     pub fn prev(&mut self) -> Option<Query> {
         if self.index > 0 {
             self.index -= 1;
@@ -23,6 +33,11 @@ impl UndoStack {
         }
     }
 
+    /// Moves to the next query in the stack.
+    ///
+    /// # Returns
+    ///
+    /// An `Option` containing the next query if it exists, otherwise `None`.
     pub fn next(&mut self) -> Option<Query> {
         if self.index < self.stack.len() - 1 {
             self.index += 1;
@@ -32,6 +47,11 @@ impl UndoStack {
         }
     }
 
+    /// Pushes a new query onto the stack.
+    ///
+    /// # Arguments
+    ///
+    /// * `query` - The query to be pushed onto the stack.
     pub fn push(&mut self, query: Query) {
         self.stack.truncate(self.index + 1);
         if self.stack[self.index] != query {

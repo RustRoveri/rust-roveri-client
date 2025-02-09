@@ -55,6 +55,20 @@ pub struct Client {
 }
 
 impl Client {
+    /// Creates a new `Client` instance.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The `NodeId` of the client.
+    /// * `packet_receiver` - A `Receiver` for receiving packets.
+    /// * `command_receiver` - A `Receiver` for receiving commands.
+    /// * `event_sender` - A `Sender` for sending events.
+    /// * `message_receiver` - A `Receiver` for receiving messages from the GUI.
+    /// * `message_sender` - A `Sender` for sending messages to the GUI.
+    ///
+    /// # Returns
+    ///
+    /// A new `Client` instance.
     pub fn new(
         id: NodeId,
         packet_receiver: Receiver<Packet>,
@@ -81,6 +95,7 @@ impl Client {
         }
     }
 
+    /// Runs the client, processing incoming commands, packets, and messages.
     pub fn run(&mut self) {
         while !self.should_terminate {
             select_biased!(
@@ -115,6 +130,11 @@ impl Client {
         }
     }
 
+    /// Handles a message received from the GUI.
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - The `GuiClientMessage` to be handled.
     fn handle_message(&mut self, message: GuiClientMessage) {
         match message {
             GuiClientMessage::Message { dst, data } => self.send_message(dst, data),
@@ -126,6 +146,11 @@ impl Client {
         }
     }
 
+    /// Handles an attempt to send a fragment.
+    ///
+    /// # Arguments
+    ///
+    /// * `attempt` - The `FragmentAttempt` to be handled.
     fn handle_attempt(&mut self, attempt: FragmentAttempt) {
         self.fragments_sent.insert(
             (attempt.session_id, attempt.fragment.fragment_index),
@@ -139,6 +164,11 @@ impl Client {
         );
     }
 
+    /// Handles a command received from the controller.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The `ClientCommand` to be handled.
     fn handle_command(&mut self, command: ClientCommand) {
         match command {
             ClientCommand::AddDrone(id, sender) => self.add_drone(id, sender),
@@ -150,6 +180,12 @@ impl Client {
         }
     }
 
+    /// Adds a drone to the client's topology.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The `NodeId` of the drone to be added.
+    /// * `sender` - The `Sender` for sending packets to the drone.
     fn add_drone(&mut self, id: NodeId, sender: Sender<Packet>) {
         if let Err(error) = self.drones.insert_drone(id, sender) {
             if self.event_sender.send(ClientEvent::Error(error)).is_err() {
@@ -161,6 +197,11 @@ impl Client {
         }
     }
 
+    /// Removes a drone from the client's topology.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The `NodeId` of the drone to be removed.
     fn remove_drone(&mut self, id: NodeId) {
         if let Err(error) = self.drones.remove_drone(id) {
             if self.event_sender.send(ClientEvent::Error(error)).is_err() {
@@ -171,6 +212,11 @@ impl Client {
         }
     }
 
+    /// Handles a packet received from a neighbor.
+    ///
+    /// # Arguments
+    ///
+    /// * `packet` - The `Packet` to be handled.
     fn handle_packet(&mut self, packet: Packet) {
         match packet.pack_type {
             PacketType::MsgFragment(fragment) => {
@@ -185,6 +231,13 @@ impl Client {
         }
     }
 
+    /// Handles a fragment received from a neighbor.
+    ///
+    /// # Arguments
+    ///
+    /// * `fragment` - The `Fragment` to be handled.
+    /// * `header` - The `SourceRoutingHeader` of the packet containing the fragment.
+    /// * `session_id` - The `SessionId` of the packet containing the fragment.
     fn handle_fragment(
         &mut self,
         fragment: Fragment,
@@ -244,6 +297,11 @@ impl Client {
         self.topology.decrease_dropcounts(header.hops);
     }
 
+    /// Handles a flood response received from a neighbor.
+    ///
+    /// # Arguments
+    ///
+    /// * `res` - The `FloodResponse` to be handled.
     fn handle_flood_response(&mut self, res: FloodResponse) {
         res.path_trace
             .iter()
@@ -253,6 +311,13 @@ impl Client {
             });
     }
 
+    /// Handles a NACK received from a neighbor.
+    ///
+    /// # Arguments
+    ///
+    /// * `nack` - The `Nack` to be handled.
+    /// * `header` - The `SourceRoutingHeader` of the packet containing the NACK.
+    /// * `session_id` - The `SessionId` of the packet containing the NACK.
     fn handle_nack(&mut self, nack: Nack, header: SourceRoutingHeader, session_id: SessionId) {
         match nack.nack_type {
             NackType::ErrorInRouting(_) => {
@@ -311,6 +376,13 @@ impl Client {
         }
     }
 
+    /// Handles an ACK received from a neighbor.
+    ///
+    /// # Arguments
+    ///
+    /// * `ack` - The `Ack` to be handled.
+    /// * `header` - The `SourceRoutingHeader` of the packet containing the ACK.
+    /// * `session_id` - The `SessionId` of the packet containing the ACK.
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
         self.topology.decrease_dropcounts(header.hops);
 
@@ -321,6 +393,14 @@ impl Client {
         }
     }
 
+    /// Sends a fragment to a destination.
+    ///
+    /// # Arguments
+    ///
+    /// * `fragment` - The `Fragment` to be sent.
+    /// * `dst` - The `NodeId` of the destination.
+    /// * `session_id` - The `SessionId` of the packet containing the fragment.
+    /// * `attempts` - The number of attempts made to send the fragment.
     fn send_fragment(
         &mut self,
         fragment: Fragment,
@@ -354,17 +434,16 @@ impl Client {
                 attempts: attempts + 1,
             });
             self.begin_flood_request();
-        } else {
-            if self
-                .message_sender
-                .send(ClientGuiMessage::DestinationNotFound)
-                .is_err()
-            {
-                log::error!("Could not send message to Gui");
-            }
+        } else if self
+            .message_sender
+            .send(ClientGuiMessage::DestinationNotFound)
+            .is_err()
+        {
+            log::error!("Could not send message to Gui");
         }
     }
 
+    /// Begins a flood request to update the topology.
     fn begin_flood_request(&mut self) {
         if let Some(first) = self.drones.get_first() {
             self.send_packet_to_sender(self.get_flood_request(), first);
@@ -378,6 +457,11 @@ impl Client {
         thread::sleep(FLOOD_DURATION);
     }
 
+    /// Creates a flood request packet.
+    ///
+    /// # Returns
+    ///
+    /// A `Packet` containing the flood request.
     fn get_flood_request(&self) -> Packet {
         let routing_header = SourceRoutingHeader {
             hop_index: 0,
@@ -397,6 +481,12 @@ impl Client {
         }
     }
 
+    /// Begins a flood response to a received flood request.
+    ///
+    /// # Arguments
+    ///
+    /// * `req` - The `FloodRequest` to be responded to.
+    /// * `session_id` - The `SessionId` of the packet containing the flood request.
     fn begin_flood_response(&self, req: FloodRequest, session_id: SessionId) {
         let flood_res = FloodResponse {
             flood_id: req.flood_id,
@@ -433,6 +523,12 @@ impl Client {
         }
     }
 
+    /// Sends a packet to a drone.
+    ///
+    /// # Arguments
+    ///
+    /// * `packet` - The `Packet` to be sent.
+    /// * `id` - The `NodeId` of the drone to send the packet to.
     fn send_packet_to_drone(&self, packet: Packet, id: NodeId) {
         if let Some(sender) = self.drones.get_drone(id) {
             self.send_packet_to_sender(packet, sender);
@@ -441,6 +537,12 @@ impl Client {
         }
     }
 
+    /// Sends a packet to a sender.
+    ///
+    /// # Arguments
+    ///
+    /// * `packet` - The `Packet` to be sent.
+    /// * `sender` - The `Sender` to send the packet to.
     fn send_packet_to_sender(&self, packet: Packet, sender: &Sender<Packet>) {
         if sender.send(packet.clone()).is_ok() {
             self.send_client_event(ClientEvent::PacketSent(packet));
@@ -449,21 +551,31 @@ impl Client {
         }
     }
 
+    /// Sends a client event to the controller.
+    ///
+    /// # Arguments
+    ///
+    /// * `event` - The `ClientEvent` to be sent.
     fn send_client_event(&self, event: ClientEvent) {
         if self.event_sender.send(event).is_err() {
             log::error!("The controller is disconnected");
         }
     }
 
+    /// Sends a message to a destination.
+    ///
+    /// # Arguments
+    ///
+    /// * `dst` - The `NodeId` of the destination.
+    /// * `data` - The message data as a `Vec<u8>`.
     fn send_message(&mut self, dst: NodeId, data: Vec<u8>) {
-        if dst == self.id {
-            if self
+        if dst == self.id
+            && self
                 .message_sender
                 .send(ClientGuiMessage::DestinationIsClient)
                 .is_err()
-            {
-                log::error!("Could not send message to Gui");
-            }
+        {
+            log::error!("Could not send message to Gui");
         }
 
         let total_n_fragments = data.len().div_ceil(FRAGMENT_DSIZE) as u64;

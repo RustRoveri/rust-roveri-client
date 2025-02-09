@@ -7,6 +7,15 @@ pub struct Assembler {
 }
 
 impl Assembler {
+    /// Creates a new `Assembler` instance with the given initial fragment.
+    ///
+    /// # Arguments
+    ///
+    /// * `fragment` - The initial `Fragment` to start the assembly process.
+    ///
+    /// # Returns
+    ///
+    /// An `Option` containing the new `Assembler` instance if the fragment index is within bounds, otherwise `None`.
     pub fn new(fragment: Fragment) -> Option<Self> {
         let capacity = fragment.total_n_fragments as usize;
         let index = fragment.fragment_index as usize;
@@ -25,6 +34,15 @@ impl Assembler {
         }
     }
 
+    /// Inserts a fragment into the assembler.
+    ///
+    /// # Arguments
+    ///
+    /// * `fragment` - The `Fragment` to be inserted.
+    ///
+    /// # Returns
+    ///
+    /// A `Result` indicating success or an error message if the fragment index is out of bounds or the capacity does not match.
     pub fn insert_fragment(&mut self, fragment: Fragment) -> Result<(), String> {
         let capacity = fragment.total_n_fragments as usize;
         let index = fragment.fragment_index as usize;
@@ -44,12 +62,22 @@ impl Assembler {
         }
     }
 
+    /// Checks if the assembler has received all fragments.
+    ///
+    /// # Returns
+    ///
+    /// `true` if all fragments have been received, otherwise `false`.
     pub fn is_complete(&self) -> bool {
         self.count == self.capacity
     }
 }
 
 impl From<Assembler> for Vec<u8> {
+    /// Converts the `Assembler` into a `Vec<u8>` if all fragments have been received.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the assembler is not complete.
     fn from(assembler: Assembler) -> Self {
         if assembler.is_complete() {
             assembler.fragments.into_iter().flatten().collect()
