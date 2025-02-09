@@ -225,8 +225,7 @@ impl ClientGui for Browser {
             }
 
             // Search bar
-            let text_edit_id = egui::Id::new("search_bar");
-            ui.add(egui::TextEdit::singleline(&mut self.query).id(text_edit_id));
+            ui.text_edit_singleline(&mut self.query);
 
             // Search button
             if ui.button("Search").clicked() {
