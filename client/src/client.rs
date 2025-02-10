@@ -244,12 +244,7 @@ impl Client {
         header: SourceRoutingHeader,
         session_id: SessionId,
     ) {
-        #[cfg(debug_assertions)]
-        println!(
-            "[CLIENT {}] Received fragment {}",
-            self.id,
-            fragment.clone()
-        );
+        println!("[CLIENT {}] Received fragment {}", self.id, fragment);
 
         // Check to see if the assembler is complete
         let is_complete = match self.assemblers.entry(session_id) {
