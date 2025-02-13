@@ -296,6 +296,13 @@ impl Client {
         }
     }
 
+    /// Sends an acknowledgment (ACK) packet for a received fragment.
+    ///
+    /// # Arguments
+    ///
+    /// * `fragment_index` - The index of the fragment being acknowledged.
+    /// * `header` - The `SourceRoutingHeader` of the packet containing the fragment.
+    /// * `session_id` - The `SessionId` of the packet containing the fragment.
     fn send_ack(
         &mut self,
         fragment_index: FragmentIndex,
@@ -315,13 +322,7 @@ impl Client {
             pack_type: PacketType::Ack(ack),
         };
 
-        //println!(
-        //    "SHOULD SEND TO {} OR TO {}",
-        //    ack_packet.routing_header.hops.get(0).unwrap(),
-        //);
-
         if let Some(&next) = ack_packet.routing_header.hops.get(1) {
-            println!("SENDING PACKET {}", ack_packet);
             self.send_packet_to_drone(ack_packet, next);
         }
     }
