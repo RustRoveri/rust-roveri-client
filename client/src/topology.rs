@@ -149,10 +149,10 @@ impl Topology {
     /// # Complexity
     ///
     /// - `O(n)`
-    pub fn decrease_dropcounts(&mut self, hops: Vec<NodeId>) {
-        hops.into_iter()
-            .filter(|id| matches!(self.types[*id as usize], NodeType::Drone))
-            .for_each(|id| match self.dropcount.get_mut(id as usize) {
+    pub fn decrease_dropcounts(&mut self, hops: &[NodeId]) {
+        hops.iter()
+            .filter(|id| matches!(self.types[**id as usize], NodeType::Drone))
+            .for_each(|id| match self.dropcount.get_mut(*id as usize) {
                 Some(count) if *count > DropCount::MIN => {
                     *count -= 1;
                 }

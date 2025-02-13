@@ -2,6 +2,7 @@ use crossbeam_channel::{select_biased, Receiver, Sender};
 use log::info;
 use rust_roveri_api::ClientCommand;
 use rust_roveri_api::ClientEvent;
+use rust_roveri_api::FragmentIndex;
 use rust_roveri_api::{ClientGuiMessage, GuiClientMessage};
 use rust_roveri_api::{FloodId, FragmentId, SessionId};
 use std::collections::hash_map::Entry;
@@ -246,36 +247,42 @@ impl Client {
     ) {
         println!("[CLIENT {}] Received fragment {}", self.id, fragment);
 
-        // Check to see if the assembler is complete
-        let is_complete = match self.assemblers.entry(session_id) {
-            Entry::Occupied(occupied) => {
-                let assembler = occupied.into_mut();
-                if let Err(error) = assembler.insert_fragment(fragment) {
-                    log::error!("{}", error);
-                }
-                assembler.is_complete()
-            }
-            Entry::Vacant(vacant) => {
-                let result = fragment.fragment_index == 0 && fragment.total_n_fragments == 1;
-                if let Some(assembler) = Assembler::new(fragment) {
-                    vacant.insert(assembler);
-                } else {
-                    log::error!("Malformed fragment (ignored)");
-                }
-                result
-            }
-        };
+        // Decrease dropcounts for the route used by the server
+        self.topology.decrease_dropcounts(&header.hops);
 
-        // If the assembler is complete assemble the message
-        if is_complete {
-            let message: Vec<u8> = match self.assemblers.remove(&session_id) {
-                Some(result) => result.into(),
-                None => panic!(
-                    "Unexpected: assembler does not contain session id {}",
-                    session_id
-                ),
+        // Check to see if the assembler is complete
+        if let Some(&sender) = header.hops.first() {
+            // Send ack to the fragment sender
+            self.send_ack(fragment.fragment_index, header, session_id);
+
+            let is_complete = match self.assemblers.entry(session_id) {
+                Entry::Occupied(occupied) => {
+                    let assembler = occupied.into_mut();
+                    if let Err(error) = assembler.insert_fragment(fragment) {
+                        log::error!("{}", error);
+                    }
+                    assembler.is_complete()
+                }
+                Entry::Vacant(vacant) => {
+                    let result = fragment.fragment_index == 0 && fragment.total_n_fragments == 1;
+                    if let Some(assembler) = Assembler::new(fragment) {
+                        vacant.insert(assembler);
+                    } else {
+                        log::error!("Malformed fragment (ignored)");
+                    }
+                    result
+                }
             };
-            if let Some(&sender) = header.hops.first() {
+
+            // If the assembler is complete assemble the message
+            if is_complete {
+                let message: Vec<u8> = match self.assemblers.remove(&session_id) {
+                    Some(result) => result.into(),
+                    None => panic!(
+                        "Unexpected: assembler does not contain session id {}",
+                        session_id
+                    ),
+                };
                 let message = ClientGuiMessage::Message {
                     src: sender,
                     data: message,
@@ -283,13 +290,40 @@ impl Client {
                 if self.message_sender.send(message).is_err() {
                     log::error!("Could not send message to Gui");
                 }
-            } else {
-                log::error!("Hops vector of the received fragment is empty");
             }
+        } else {
+            log::error!("Hops vector of the received fragment is empty");
         }
+    }
 
-        // Decrease dropcounts for the route used by the server
-        self.topology.decrease_dropcounts(header.hops);
+    fn send_ack(
+        &mut self,
+        fragment_index: FragmentIndex,
+        header: SourceRoutingHeader,
+        session_id: SessionId,
+    ) {
+        let ack = Ack { fragment_index };
+
+        let routing_header = SourceRoutingHeader {
+            hop_index: 1,
+            hops: header.hops.into_iter().rev().collect(),
+        };
+
+        let ack_packet = Packet {
+            routing_header,
+            session_id,
+            pack_type: PacketType::Ack(ack),
+        };
+
+        //println!(
+        //    "SHOULD SEND TO {} OR TO {}",
+        //    ack_packet.routing_header.hops.get(0).unwrap(),
+        //);
+
+        if let Some(&next) = ack_packet.routing_header.hops.get(1) {
+            println!("SENDING PACKET {}", ack_packet);
+            self.send_packet_to_drone(ack_packet, next);
+        }
     }
 
     /// Handles a flood response received from a neighbor.
@@ -337,7 +371,6 @@ impl Client {
                 info!("Client received Dropped (high pdr drone found");
                 // A drone dropped the packet due to the packet drop rate.
                 // We update the drop count for the interested drone.
-                // We set it as poisoned if it exceeds the DROP_THRESHOLD.
                 if let Some(&first) = header.hops.first() {
                     self.topology.increase_dropcount(first);
                 } else {
@@ -379,7 +412,7 @@ impl Client {
     /// * `header` - The `SourceRoutingHeader` of the packet containing the ACK.
     /// * `session_id` - The `SessionId` of the packet containing the ACK.
     fn handle_ack(&mut self, ack: Ack, header: SourceRoutingHeader, session_id: SessionId) {
-        self.topology.decrease_dropcounts(header.hops);
+        self.topology.decrease_dropcounts(&header.hops);
 
         // Remove acknowledged fragment from cache
         let fragment_id = get_fragment_id(ack, session_id);
